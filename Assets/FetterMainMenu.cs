@@ -23,6 +23,25 @@ public sealed class FetterMainMenu : MonoBehaviour
         public float[] posX = new float[5];
         public float[] posZ = new float[5];
         public float[] yaw = new float[5];
+        public float[] mana = new float[5];
+        public float[] health = new float[5];
+        public float[] shieldRemaining = new float[5];
+        public float[] revealRemaining = new float[5];
+        public float[] transformRemaining = new float[5];
+        public bool[] dogActive = new bool[5];
+        public float[] dogRemaining = new float[5];
+        public float[] dogHealth = new float[5];
+        public int[] attackSequence = new int[5];
+        public float[] attackDirX = new float[5];
+        public float[] attackDirY = new float[5];
+        public float[] attackDirZ = new float[5];
+        public float teamBuffRemaining;
+        public float teamBuffBonus;
+        public bool spiderSpawned;
+        public float spiderX;
+        public float spiderZ;
+        public float spiderYaw;
+        public float spiderHealth = 50f;
     }
     private sealed class Peer
     {
@@ -46,6 +65,21 @@ public sealed class FetterMainMenu : MonoBehaviour
         public float phase;
         public float weight;
     }
+    private sealed class ProjectileFx
+    {
+        public Transform transform;
+        public Vector3 velocity;
+        public float remaining;
+    }
+    private sealed class SpiderMotion
+    {
+        public Transform root;
+        public Transform[] legs;
+        public Quaternion[] baseRotations;
+        public Vector3 basePosition;
+        public bool dying;
+        public float deathStartedAt;
+    }
     private Page page;
     private readonly List<Transform> treeLayers = new List<Transform>();
     private readonly List<Transform> grass = new List<Transform>();
@@ -57,6 +91,21 @@ public sealed class FetterMainMenu : MonoBehaviour
     private RenderTexture characterPreviewTexture;
     private Texture2D statsPanelTexture;
     private Texture2D[] statIcons;
+    private Texture2D[] abilityIcons;
+    private Texture2D[] greyAbilityIcons;
+    private readonly float[] abilityCooldowns = new float[4];
+    private readonly int[] lastAttackSequence = new int[5];
+    private readonly Dictionary<int, GameObject> companionDogs = new Dictionary<int, GameObject>();
+    private readonly Dictionary<int, GameObject> transformedDogs = new Dictionary<int, GameObject>();
+    private readonly Dictionary<int, GameObject> auraObjects = new Dictionary<int, GameObject>();
+    private readonly Dictionary<int, float> dogMaximumHealth = new Dictionary<int, float>();
+    private readonly Dictionary<int, float> dogCurrentHealth = new Dictionary<int, float>();
+    private readonly Dictionary<int, float> dogAttackDamage = new Dictionary<int, float>();
+    private readonly Dictionary<GameObject, Transform[]> dogLegs = new Dictionary<GameObject, Transform[]>();
+    private readonly float[] dogNextAttackTime = new float[5];
+    private SpiderMotion spider;
+    private readonly List<ProjectileFx> projectileEffects = new List<ProjectileFx>();
+    private readonly float[] dogAttackClocks = new float[5];
     private float previewYaw;
     private float dialogueStartedAt;
     private float transitionStartedAt;
@@ -65,6 +114,18 @@ public sealed class FetterMainMenu : MonoBehaviour
     private float movementSendTimer;
     private float cameraYaw;
     private float cameraPitch = 15f;
+    private float currentHealth = 100f;
+    private float currentMana = 100f;
+    private float currentStamina = 100f;
+    private float sprintCooldownUntil;
+    private bool staminaExhausted;
+    private bool targetSelectionMode;
+    private float attackCooldownUntil;
+    private float hostCombatBroadcastTimer;
+    private float spiderNextAttackTime;
+    private bool spiderCorpseRemoved;
+    private int hoveredInventoryAbility = -1;
+    private Vector2 inventoryAbilityMouse;
     private bool statsVisible;
     private bool gameplayBuilt;
     private Transform localPlayer;
@@ -72,12 +133,22 @@ public sealed class FetterMainMenu : MonoBehaviour
     private readonly Dictionary<int, Transform> gamePlayers = new Dictionary<int, Transform>();
     private readonly Dictionary<int, WalkRig> walkRigs = new Dictionary<int, WalkRig>();
     private readonly float[] baseStats = { 100, 100, 100, 100, 100, 100, 100 };
+    private static readonly float[] GitanialStats = { 100, 110, 10, 50, 10, 0, 100 };
     private readonly float[] itemStatModifiers = new float[7];
     private readonly float[] abilityStatModifiers = new float[7];
     private float started;
     private float volume = 0.75f;
     private const int Port = 47777;
     private static readonly string[] NovelLines = { "Всем привет", "я играю", "в майнкрафт" };
+    private static readonly int[] AbilityManaCosts = { 50, 15, 20, 100 };
+    private static readonly float[] AbilityCooldownDurations = { 60f, 15f, 30f, 120f };
+    private static readonly string[] AbilityDescriptions =
+    {
+        "Создаёт рядом светло-коричневую собаку на 60 секунд. Здоровье: 50 + 0,5 за каждую единицу твоего максимального HP. Урон: 15 + 1 за каждую единицу максимального HP. Скорость атаки: 1,5 атаки в секунду. Над собакой отображается полоска здоровья без цифр.",
+        "На 5 секунд усиливает урон и скорость атаки всех союзных игроков и существ на 20 + 2 за каждую единицу твоего максимального HP. Вокруг усиленных союзников появляется жёлтая аура.",
+        "Подсвечивает всех игроков жёлтым контуром сквозь стены и показывает над ними номера. Выбери цель: 0 — ты, 1–4 — другие игроки. Цель получает щит: +75 к сопротивлению урону на 5 секунд.",
+        "На 45 секунд меняет твою модель на модель собаки из способности Q и переводит атаку в ближний бой. Урон атаки: 50 + 1 за каждую единицу максимальной маны. Скорость атаки уменьшается на 20."
+    };
     private static readonly string[] CharacterNames = { "gitanial", "Mooncheck", "LV", "Fetter", "Teodoro" };
     private static readonly string[] CharacterModelFiles = { "Character01_Uniform", "Character02_HoodedParka", "Character03_GlassesPortrait", "Character04_BlackTee", "Character05_LongCoat" };
     private string nickname;
@@ -104,6 +175,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         BuildScenery();
         MakeTextures();
         MakeStatIcons();
+        MakeAbilityIcons();
         CreateCharacterPreview();
     }
 
@@ -240,9 +312,40 @@ public sealed class FetterMainMenu : MonoBehaviour
         return inside;
     }
 
+    private void MakeAbilityIcons()
+    {
+        abilityIcons = new Texture2D[4];
+        greyAbilityIcons = new Texture2D[4];
+        for (int kind = 0; kind < 4; kind++)
+        {
+            Color baseColor = kind == 0 ? new Color(.73f,.48f,.27f) : kind == 1 ? new Color(1f,.78f,.15f) : kind == 2 ? new Color(.35f,.75f,1f) : new Color(.8f,.42f,.96f);
+            Texture2D icon = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            Color[] pixels = new Color[64*64];
+            for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++)
+            {
+                float px = (x - 31.5f) / 25f, py = (y - 31.5f) / 25f;
+                float radius = Mathf.Sqrt(px*px + py*py);
+                bool mark;
+                if (kind == 0)
+                    mark = InsidePolygon(px, py, new Vector2[] { new Vector2(-.82f,.15f),new Vector2(-.8f,.8f),new Vector2(-.25f,.62f),new Vector2(.25f,.62f),new Vector2(.8f,.8f),new Vector2(.82f,.15f),new Vector2(.65f,-.5f),new Vector2(0,-.8f),new Vector2(-.65f,-.5f) });
+                else if (kind == 1) mark = radius < .42f || (radius > .55f && radius < .7f && (Mathf.Abs(px)<.11f || Mathf.Abs(py)<.11f || Mathf.Abs(px-py)<.12f || Mathf.Abs(px+py)<.12f));
+                else if (kind == 2) mark = InsidePolygon(px, py, new Vector2[] { new Vector2(0,.95f),new Vector2(.75f,.6f),new Vector2(.62f,-.2f),new Vector2(0,-.95f),new Vector2(-.62f,-.2f),new Vector2(-.75f,.6f) });
+                else mark = (radius < .33f && py < -.15f) || (Mathf.Pow(px+.52f,2)+Mathf.Pow(py-.38f,2)<.13f) || (Mathf.Pow(px+.18f,2)+Mathf.Pow(py-.68f,2)<.13f) || (Mathf.Pow(px-.2f,2)+Mathf.Pow(py-.68f,2)<.13f) || (Mathf.Pow(px-.54f,2)+Mathf.Pow(py-.36f,2)<.13f);
+                pixels[y*64+x] = mark ? baseColor : new Color(0,0,0,0);
+            }
+            icon.SetPixels(pixels); icon.Apply(); abilityIcons[kind] = icon;
+            Texture2D grey = new Texture2D(64,64,TextureFormat.RGBA32,false);
+            Color[] greyPixels = new Color[pixels.Length];
+            for (int i=0;i<pixels.Length;i++) greyPixels[i] = pixels[i].a > 0 ? new Color(.45f,.45f,.45f,1) : new Color(0,0,0,0);
+            grey.SetPixels(greyPixels); grey.Apply(); greyAbilityIcons[kind] = grey;
+        }
+    }
+
     private void Update()
     {
         ProcessNetwork();
+        UpdateProjectileEffects();
         if (characterPreviewRoot != null)
         {
             if (page == Page.Lobby) previewYaw = (previewYaw + 16f * Time.deltaTime) % 360f;
@@ -251,7 +354,8 @@ public sealed class FetterMainMenu : MonoBehaviour
             characterPreviewRoot.gameObject.SetActive(showPreview);
             if (characterPreviewCamera != null) characterPreviewCamera.enabled = showPreview;
         }
-        if (page == Page.Gameplay) UpdateGameplay();
+        if (isHost && gameplayBuilt) TickHostCombatState();
+        if (page == Page.Gameplay) { UpdateGameplay(); UpdateCombatVisuals(); }
         float t = Time.time - started;
         for (int i = 0; i < treeLayers.Count; i++)
             treeLayers[i].localRotation = Quaternion.Euler(0, 0, Mathf.Sin(t * 0.8f + i * 0.55f) * (3.4f + i * 0.8f));
@@ -296,8 +400,15 @@ public sealed class FetterMainMenu : MonoBehaviour
         else if (page == Page.Join) DrawJoinMenu(s);
         else if (page == Page.Lobby) DrawLobbyFullScreen(s);
         else if (page == Page.Novel) DrawNovel(s);
-        else if (page == Page.Gameplay) DrawGameplay(s);
+        else if (page == Page.Gameplay)
+        {
+            DrawGameplay(s);
+            DrawResourceHud(s);
+            DrawAbilityHud(s);
+        }
         else DrawSubpage(panel, s);
+        if (page == Page.Gameplay && statsVisible && hoveredInventoryAbility >= 0)
+            DrawAbilityTooltip(hoveredInventoryAbility, inventoryAbilityMouse, s);
         DrawTransition();
     }
 
@@ -359,6 +470,19 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         if (!statsVisible)
         {
+            float crosshairX = Screen.width*.5f, crosshairY = Screen.height*.5f;
+            GUI.color = new Color(1f,1f,1f,.30f);
+            GUI.DrawTexture(new Rect(crosshairX-2*s,crosshairY-2*s,4*s,4*s),Texture2D.whiteTexture);
+            float interval = 30f/Mathf.Max(1f,GetEffectiveStat(3));
+            float ready = Mathf.Clamp01(1f-(attackCooldownUntil-Time.time)/interval);
+            GUI.DrawTexture(new Rect(crosshairX-48*s,crosshairY+20*s,96*s,4*s),Texture2D.whiteTexture);
+            GUI.color = new Color(1f,1f,1f,.58f);
+            GUI.DrawTexture(new Rect(crosshairX-48*s,crosshairY+20*s,96*s*ready,4*s),Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            if (attackCooldownUntil > Time.time) GUI.Label(new Rect(crosshairX-45*s,crosshairY+28*s,90*s,26*s),(attackCooldownUntil-Time.time).ToString("0.00"),small);
+            if (targetSelectionMode) DrawShieldTargetNumbers(s);
+            DrawDogHealthBars(s);
+            DrawSpiderHealthBar(s);
             GUI.Label(new Rect(Screen.width - 210*s, 14*s, 190*s, 34*s), "I  ·  характеристики", small);
             return;
         }
@@ -375,11 +499,20 @@ public sealed class FetterMainMenu : MonoBehaviour
         float centerX = panel.x + panel.width * .32f, centerW = panel.width * .34f;
         GUI.Label(new Rect(centerX, panel.y + 62*s, centerW, 34*s), "СПОСОБНОСТИ", small);
         float abilityGap = 9*s, abilityW = (centerW - abilityGap*3) / 4f;
+        hoveredInventoryAbility = -1;
+        inventoryAbilityMouse = Event.current.mousePosition;
         for (int i = 0; i < 4; i++)
         {
             Rect slot = new Rect(centerX + i*(abilityW+abilityGap), panel.y + 100*s, abilityW, 64*s);
+            if (selectedCharacter == 0 && slot.Contains(inventoryAbilityMouse)) hoveredInventoryAbility = i;
             GUI.DrawTexture(slot, buttonTexture);
-            GUI.Label(slot, new[] { "Q", "W", "E", "R" }[i], small);
+            if (selectedCharacter == 0)
+            {
+                GUI.DrawTexture(new Rect(slot.x+slot.width*.2f,slot.y+4*s,slot.width*.6f,slot.height-8*s),abilityIcons[i],ScaleMode.ScaleToFit,true);
+                GUI.Label(new Rect(slot.xMax-34*s,slot.y,32*s,22*s),AbilityManaCosts[i].ToString(),small);
+            }
+            else GUI.Label(slot, new[] { "Q", "ПКМ", "E", "R" }[i], small);
+            if (selectedCharacter == 0) GUI.Label(new Rect(slot.x,slot.yMax,slot.width,22*s),new[] { "Q", "ПКМ", "E", "R" }[i],small);
         }
         GUI.Label(new Rect(centerX, panel.y + 186*s, centerW, 34*s), "ПРЕДМЕТЫ", small);
         string[] itemKeys = { "Z", "X", "C", "Space", "V", "B" };
@@ -401,18 +534,616 @@ public sealed class FetterMainMenu : MonoBehaviour
             float y = panel.y + (104 + i*rowH/s)*s;
             GUI.DrawTexture(new Rect(statX, y + 5*s, 32*s, 32*s), statIcons[i], ScaleMode.ScaleToFit, true);
             GUI.Label(new Rect(statX + 42*s, y, statW - 105*s, rowH), statNames[i], small);
-            GUI.Label(new Rect(statX + statW - 58*s, y, 58*s, rowH), Mathf.RoundToInt(CurrentStat(i)).ToString(), small);
+            GUI.Label(new Rect(statX + statW - 58*s, y, 58*s, rowH), Mathf.RoundToInt(GetEffectiveStat(i)).ToString(), small);
         }
         if (GUI.Button(new Rect(panel.xMax - 150*s, panel.yMax - 56*s, 126*s, 42*s), "Закрыть  I", button)) SetStatsVisible(false);
     }
 
-    private float CurrentStat(int index) => baseStats[index] + itemStatModifiers[index] + abilityStatModifiers[index];
+    private void DrawAbilityTooltip(int abilityIndex, Vector2 mousePosition, float s)
+    {
+        string[] names = { "Q · Призыв собаки", "ПКМ · Боевой клич", "E · Защитный щит", "R · Облик собаки" };
+        Rect tooltip = new Rect(mousePosition.x + 18*s, mousePosition.y + 18*s, 370*s, 230*s);
+        if (tooltip.xMax > Screen.width - 8*s) tooltip.x = mousePosition.x - tooltip.width - 14*s;
+        if (tooltip.yMax > Screen.height - 8*s) tooltip.y = Screen.height - tooltip.height - 8*s;
+        tooltip.x = Mathf.Clamp(tooltip.x, 8*s, Mathf.Max(8*s, Screen.width - tooltip.width - 8*s));
+        tooltip.y = Mathf.Clamp(tooltip.y, 8*s, Mathf.Max(8*s, Screen.height - tooltip.height - 8*s));
+        GUI.color = new Color(.015f,.055f,.035f,.97f);
+        GUI.DrawTexture(tooltip, Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), names[abilityIndex], panelTitle);
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 38*s, tooltip.width - 26*s, 24*s),
+            "Мана: " + AbilityManaCosts[abilityIndex] + "   ·   Перезарядка: " + AbilityCooldownDurations[abilityIndex].ToString("0") + " сек.", small);
+        GUIStyle descriptionStyle = new GUIStyle(small)
+        {
+            fontSize = Mathf.Max(11, Mathf.RoundToInt(14*s)),
+            alignment = TextAnchor.UpperLeft,
+            wordWrap = true
+        };
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 66*s, tooltip.width - 26*s, tooltip.height - 76*s), AbilityDescriptions[abilityIndex], descriptionStyle);
+    }
+
+    private void DrawShieldTargetNumbers(float s)
+    {
+        int number=1;
+        for(int slot=0;slot<5;slot++)
+        {
+            if(!gamePlayers.TryGetValue(slot,out Transform player))continue;
+            int shown=slot==mySlot?0:number++;
+            Vector3 screen=Camera.main.WorldToScreenPoint(player.position+Vector3.up*3.8f);
+            if(screen.z>0) GUI.Label(new Rect(screen.x-24*s,Screen.height-screen.y-18*s,48*s,36*s),shown.ToString(),panelTitle);
+        }
+        GUI.Label(new Rect(Screen.width*.35f,Screen.height*.16f,Screen.width*.3f,40*s),"Выбери цель: 0 — себя, 1–4 — союзник",small);
+    }
+
+    private void DrawDogHealthBars(float s)
+    {
+        Camera camera=Camera.main;
+        if(camera==null)return;
+        foreach(KeyValuePair<int,GameObject> pair in companionDogs)
+        {
+            if(pair.Value==null)continue;
+            Vector3 screen=camera.WorldToScreenPoint(pair.Value.transform.position+Vector3.up*1.25f);
+            if(screen.z<=0)continue;
+            Rect bar=new Rect(screen.x-36*s,Screen.height-screen.y,72*s,8*s);
+            GUI.color=new Color(.05f,.05f,.05f,.9f);GUI.DrawTexture(bar,Texture2D.whiteTexture);
+            float hp=dogCurrentHealth.TryGetValue(pair.Key,out float current)?current:100f;
+            float maxHp=dogMaximumHealth.TryGetValue(pair.Key,out float maximum)?maximum:100f;
+            GUI.color=new Color(.34f,.78f,.36f);GUI.DrawTexture(new Rect(bar.x+1*s,bar.y+1*s,(bar.width-2*s)*Mathf.Clamp01(hp/Mathf.Max(1f,maxHp)),bar.height-2*s),Texture2D.whiteTexture);GUI.color=Color.white;
+        }
+    }
+
+    private void DrawSpiderHealthBar(float s)
+    {
+        if (spider == null || spider.root == null || lobby.spiderHealth <= 0f) return;
+        Camera camera = Camera.main;
+        if (camera == null) return;
+        Vector3 screen = camera.WorldToScreenPoint(spider.root.position + Vector3.up * 1.65f);
+        if (screen.z <= 0f) return;
+        Rect bar = new Rect(screen.x - 42*s, Screen.height - screen.y, 84*s, 9*s);
+        GUI.color = new Color(.035f,.035f,.035f,.92f);
+        GUI.DrawTexture(bar, Texture2D.whiteTexture);
+        GUI.color = new Color(.78f,.16f,.18f);
+        GUI.DrawTexture(new Rect(bar.x + 1*s, bar.y + 1*s, (bar.width - 2*s)*Mathf.Clamp01(lobby.spiderHealth/50f), bar.height - 2*s), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+    }
+
+    private void CreateSpiderVisual()
+    {
+        if (spider != null && spider.root != null) return;
+        GameObject rootObject = new GameObject("Enemy · Cube Spider");
+        rootObject.transform.SetParent(gameRoot, true);
+        rootObject.transform.position = new Vector3(lobby.spiderX, -.5f, lobby.spiderZ);
+        rootObject.transform.rotation = Quaternion.Euler(0f, lobby.spiderYaw, 0f);
+        Color body = new Color(.20f,.22f,.24f), legColor = new Color(.13f,.15f,.17f), eye = new Color(.88f,.18f,.12f);
+        AddCubePart(rootObject.transform, "Abdomen", new Vector3(0, .92f, -.28f), new Vector3(.9f,.62f,.95f), body);
+        AddCubePart(rootObject.transform, "Head", new Vector3(0, .95f, .48f), new Vector3(.62f,.52f,.55f), body);
+        AddCubePart(rootObject.transform, "Eye L", new Vector3(-.17f,1.08f,.77f), new Vector3(.11f,.12f,.07f), eye);
+        AddCubePart(rootObject.transform, "Eye R", new Vector3(.17f,1.08f,.77f), new Vector3(.11f,.12f,.07f), eye);
+        Transform[] legs = new Transform[8];
+        Quaternion[] baseRotations = new Quaternion[8];
+        for (int i = 0; i < 8; i++)
+        {
+            int side = i < 4 ? -1 : 1;
+            int row = i % 4;
+            float z = .44f - row * .38f;
+            GameObject pivotObject = new GameObject("Leg pivot " + (i + 1));
+            Transform pivot = pivotObject.transform;
+            pivot.SetParent(rootObject.transform, false);
+            pivot.localPosition = new Vector3(side * .27f, .78f, z);
+            Transform upper = AddCubePart(pivot, "Angular leg", new Vector3(side*.27f,-.04f, row < 2 ? .18f : -.18f), new Vector3(.58f,.13f,.15f), legColor);
+            upper.localRotation = Quaternion.Euler(0, 0, side * (row < 2 ? -13f : 13f));
+            legs[i] = pivot;
+            baseRotations[i] = pivot.localRotation;
+        }
+        spider = new SpiderMotion { root = rootObject.transform, legs = legs, baseRotations = baseRotations, basePosition = rootObject.transform.position };
+    }
+
+    private Transform AddCubePart(Transform parent, string partName, Vector3 position, Vector3 scale, Color color)
+    {
+        GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        part.name = partName;
+        part.transform.SetParent(parent, false);
+        part.transform.localPosition = position;
+        part.transform.localScale = scale;
+        Collider collider = part.GetComponent<Collider>();
+        if (collider != null) Destroy(collider);
+        part.GetComponent<Renderer>().sharedMaterial = CombatMaterial(color);
+        return part.transform;
+    }
+
+    private void SyncSpider()
+    {
+        if (!gameplayBuilt || !lobby.spiderSpawned) return;
+        if (lobby.spiderHealth <= 0f)
+        {
+            BeginSpiderDeath();
+            return;
+        }
+        CreateSpiderVisual();
+        if (spider == null || spider.root == null) return;
+        if (isHost) spider.root.position = new Vector3(lobby.spiderX, -.5f, lobby.spiderZ);
+        spider.root.rotation = Quaternion.Euler(0f, lobby.spiderYaw, 0f);
+    }
+
+    private void AnimateSpider()
+    {
+        if (spider == null || spider.root == null) return;
+        if (spider.dying)
+        {
+            spider.root.position += Vector3.down * 1.15f * Time.deltaTime;
+            if (Time.time - spider.deathStartedAt >= 4f || spider.root.position.y <= -5f)
+            {
+                Destroy(spider.root.gameObject);
+                spider = null;
+                spiderCorpseRemoved = true;
+            }
+            return;
+        }
+        if (lobby.spiderHealth <= 0f) { BeginSpiderDeath(); return; }
+        if (!isHost)
+        {
+            Vector3 target = new Vector3(lobby.spiderX, -.5f, lobby.spiderZ);
+            spider.root.position = Vector3.Lerp(spider.root.position, target, 1f - Mathf.Exp(-12f * Time.deltaTime));
+            spider.root.rotation = Quaternion.Slerp(spider.root.rotation, Quaternion.Euler(0f,lobby.spiderYaw,0f), 1f - Mathf.Exp(-12f * Time.deltaTime));
+        }
+        float phase = Time.time * 9f;
+        bool moving = isHost && SpiderHasNearbyTarget();
+        float bob = moving ? Mathf.Abs(Mathf.Sin(phase * 2f)) * .045f : Mathf.Sin(phase) * .012f;
+        spider.root.position = new Vector3(spider.root.position.x, -.5f + bob, spider.root.position.z);
+        for (int i = 0; i < spider.legs.Length; i++)
+        {
+            if (spider.legs[i] == null) continue;
+            float swing = moving ? Mathf.Sin(phase + (i % 4) * Mathf.PI * .5f + (i < 4 ? 0f : Mathf.PI)) * 27f : Mathf.Sin(phase*.35f + i) * 2f;
+            spider.legs[i].localRotation = spider.baseRotations[i] * Quaternion.Euler(0f, swing, 0f);
+        }
+    }
+
+    private void BeginSpiderDeath()
+    {
+        if (spider == null || spider.root == null || spider.dying || spiderCorpseRemoved) return;
+        spider.dying = true;
+        spider.deathStartedAt = Time.time;
+    }
+
+    private bool SpiderHasNearbyTarget()
+    {
+        if (spider == null || spider.root == null) return false;
+        foreach (KeyValuePair<int,Transform> pair in gamePlayers)
+            if (pair.Value != null && lobby.health[pair.Key] > 0f && FlatDistance(spider.root.position, pair.Value.position) > 1.4f) return true;
+        return false;
+    }
+
+    private static float FlatDistance(Vector3 a, Vector3 b)
+    {
+        a.y = 0f; b.y = 0f;
+        return Vector3.Distance(a, b);
+    }
+
+    private void TryHitSpider(int slot, Vector3 direction)
+    {
+        if (spider == null || spider.root == null || lobby.spiderHealth <= 0f || !gamePlayers.TryGetValue(slot, out Transform actor)) return;
+        int character = Array.IndexOf(CharacterNames, lobby.characters[slot]);
+        bool ranged = character == 0 || character == 2 || character == 4;
+        if (character == 0 && lobby.transformRemaining[slot] > 0f) ranged = false;
+        Vector3 delta = spider.root.position + Vector3.up*.85f - (actor.position + Vector3.up*1.35f);
+        bool hit;
+        if (ranged)
+        {
+            Vector3 aim = direction.normalized;
+            float along = Vector3.Dot(delta, aim);
+            Vector3 nearest = aim * along;
+            hit = along > 0f && along < 22f && (delta-nearest).sqrMagnitude < 1.25f;
+        }
+        else
+        {
+            Vector3 flatDelta = new Vector3(delta.x, 0f, delta.z);
+            Vector3 flatDirection = new Vector3(direction.x, 0f, direction.z).normalized;
+            hit = flatDelta.magnitude < 2.4f && Vector3.Dot(flatDelta.normalized, flatDirection) > .15f;
+        }
+        if (!hit) return;
+        float damage = GetSlotEffectiveStat(slot, 2);
+        lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - damage);
+        if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
+    }
+
+    private void TriggerBasicAttack()
+    {
+        if(localPlayer==null || Time.time<attackCooldownUntil)return;
+        float speed=Mathf.Max(1f,GetEffectiveStat(3));
+        attackCooldownUntil=Time.time+30f/speed;
+        Camera camera=Camera.main;
+        Vector3 direction=camera!=null?camera.ScreenPointToRay(new Vector3(Screen.width*.5f,Screen.height*.5f,0)).direction.normalized:localPlayer.forward;
+        if(isHost) { RegisterAttack(mySlot,direction); BroadcastState(); }
+        else SendToHost("ATTACK|"+direction.x.ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+direction.y.ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+direction.z.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private void RegisterAttack(int slot,Vector3 direction)
+    {
+        if(slot<0||slot>=5)return;
+        EnsureStateArrays();
+        lobby.attackSequence[slot]++;
+        lobby.attackDirX[slot]=direction.x;lobby.attackDirY[slot]=direction.y;lobby.attackDirZ[slot]=direction.z;
+        lastAttackSequence[slot]=lobby.attackSequence[slot];
+        PlayAttackVisual(slot,direction);
+        if (isHost) TryHitSpider(slot, direction);
+    }
+
+    private void PlayAttackVisual(int slot,Vector3 direction)
+    {
+        if(!gamePlayers.TryGetValue(slot,out Transform actor)||actor==null)return;
+        int character=Array.IndexOf(CharacterNames,lobby.characters[slot]);
+        bool ranged=character==0||character==2||character==4;
+        if(character==0&&lobby.transformRemaining[slot]>0)ranged=false;
+        direction.Normalize();
+        if(ranged)
+        {
+            GameObject shot=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            shot.name="Attack projectile";shot.transform.position=actor.position+Vector3.up*1.45f+direction*.75f;shot.transform.localScale=Vector3.one*.24f;
+            Collider collider=shot.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+            Renderer renderer=shot.GetComponent<Renderer>();renderer.sharedMaterial=CombatMaterial(new Color(.45f,.82f,1f));
+            projectileEffects.Add(new ProjectileFx{transform=shot.transform,velocity=direction*22f,remaining=1.5f});
+        }
+        else
+        {
+            Vector3 flat=new Vector3(direction.x,0,direction.z);
+            if(flat.sqrMagnitude<.01f)flat=actor.forward;else flat.Normalize();
+            GameObject swipe=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            swipe.name="Melee attack";swipe.transform.position=actor.position+Vector3.up*1.15f+flat*.85f;swipe.transform.rotation=Quaternion.LookRotation(flat);swipe.transform.localScale=new Vector3(1.15f,.12f,.55f);
+            Collider collider=swipe.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+            swipe.GetComponent<Renderer>().sharedMaterial=CombatMaterial(new Color(1f,.88f,.48f,.78f));
+            Destroy(swipe,.16f);
+        }
+    }
+
+    private Material CombatMaterial(Color color)
+    {
+        Shader shader=Shader.Find("Universal Render Pipeline/Unlit");if(shader==null)shader=Shader.Find("Standard");
+        Material material=new Material(shader);material.color=color;return material;
+    }
+
+    private void UpdateProjectileEffects()
+    {
+        for(int i=projectileEffects.Count-1;i>=0;i--)
+        {
+            ProjectileFx fx=projectileEffects[i];
+            if(fx.transform==null){projectileEffects.RemoveAt(i);continue;}
+            fx.transform.position+=fx.velocity*Time.deltaTime;fx.remaining-=Time.deltaTime;
+            if(fx.remaining<=0){Destroy(fx.transform.gameObject);projectileEffects.RemoveAt(i);}
+        }
+    }
+
+    private void DrawResourceHud(float s)
+    {
+        float x = 26*s, y = Screen.height - 116*s, width = 300*s, height = 28*s, gap = 9*s;
+        DrawResourceBar(new Rect(x, y, width, height), "Здоровье", currentHealth, CurrentStat(0), new Color(.82f,.20f,.22f), s);
+        DrawResourceBar(new Rect(x, y + height + gap, width, height), "Мана", currentMana, CurrentStat(1), new Color(.22f,.48f,.94f), s);
+        Color staminaColor = staminaExhausted && Time.time < sprintCooldownUntil ? new Color(.55f,.57f,.59f) : currentStamina < 30f ? new Color(.95f,.58f,.17f) : new Color(.28f,.78f,.36f);
+        DrawResourceBar(new Rect(x, y + (height + gap)*2f, width, height), "Выносливость", currentStamina, 100f, staminaColor, s);
+        if (staminaExhausted)
+        {
+            string recovery = Time.time < sprintCooldownUntil ? "Отдых " + (sprintCooldownUntil - Time.time).ToString("0.0") + " с" : "Восстановление";
+            GUI.Label(new Rect(x + width + 10*s, y + (height + gap)*2f, 190*s, height), recovery, small);
+        }
+    }
+
+    private void DrawResourceBar(Rect rect, string label, float value, float maximum, Color fillColor, float s)
+    {
+        maximum = Mathf.Max(1f, maximum);
+        GUI.color = new Color(.03f,.05f,.05f,.88f); GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = fillColor;
+        GUI.DrawTexture(new Rect(rect.x + 2*s, rect.y + 2*s, Mathf.Max(0, (rect.width - 4*s) * Mathf.Clamp01(value/maximum)), rect.height - 4*s), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        string regen = label == "Здоровье" || label == "Мана" ? "  +1/с" : "";
+        GUI.Label(new Rect(rect.x + 8*s, rect.y, rect.width - 16*s, rect.height), label + "  " + Mathf.RoundToInt(value) + " / " + Mathf.RoundToInt(maximum) + regen, small);
+    }
+
+    private void DrawAbilityHud(float s)
+    {
+        string[] keys = { "Q", "ПКМ", "E", "R" };
+        int[] costs = { 50, 15, 20, 100 };
+        float[] durations = { 60, 15, 30, 120 };
+        float size = 66*s, gap = 13*s, total = size*4 + gap*3;
+        float x = (Screen.width-total)*.5f, y = Screen.height-size-30*s;
+        for (int i=0;i<4;i++)
+        {
+            Rect slot = new Rect(x+i*(size+gap), y, size, size);
+            GUI.color = new Color(.025f,.045f,.045f,.92f); GUI.DrawTexture(slot,Texture2D.whiteTexture); GUI.color = Color.white;
+            if (selectedCharacter == 0)
+            {
+                float cooldown = abilityCooldowns[i];
+                bool enoughMana = currentMana >= costs[i];
+                float progress = cooldown > 0 ? Mathf.Clamp01(1f-cooldown/durations[i]) : (enoughMana ? 1f : 0f);
+                GUI.DrawTexture(new Rect(slot.x+3*s,slot.y+3*s,slot.width-6*s,slot.height-6*s),greyAbilityIcons[i],ScaleMode.ScaleToFit,true);
+                float revealedHeight = (slot.height-6*s)*progress;
+                if (revealedHeight > 1f)
+                {
+                    Rect clip = new Rect(slot.x+3*s,slot.y+slot.height-3*s-revealedHeight,slot.width-6*s,revealedHeight);
+                    GUI.BeginGroup(clip);
+                    GUI.DrawTexture(new Rect(0,-(slot.height-6*s-revealedHeight),slot.width-6*s,slot.height-6*s),abilityIcons[i],ScaleMode.ScaleToFit,true);
+                    GUI.EndGroup();
+                }
+                GUI.Label(new Rect(slot.x+slot.width-30*s,slot.y+1*s,28*s,23*s),costs[i].ToString(),small);
+                if (cooldown > 0) GUI.Label(slot,Mathf.CeilToInt(cooldown).ToString(),panelTitle);
+                else if (!enoughMana) GUI.Label(slot,"Мало маны",small);
+            }
+            GUI.Label(new Rect(slot.x,slot.yMax+2*s,slot.width,24*s),keys[i],small);
+        }
+    }
+
+    private static float CharacterBaseStat(int characterIndex, int statIndex)
+    {
+        if (statIndex < 0 || statIndex >= 7) return 0f;
+        return characterIndex == 0 ? GitanialStats[statIndex] : 100f;
+    }
+
+    private float SlotBaseStat(int slot, int statIndex)
+    {
+        int characterIndex = slot >= 0 && slot < 5 && lobby.characters != null
+            ? Array.IndexOf(CharacterNames, lobby.characters[slot]) : selectedCharacter;
+        return CharacterBaseStat(characterIndex < 0 ? 0 : characterIndex, statIndex);
+    }
+
+    private float GetSlotEffectiveStat(int slot, int statIndex)
+    {
+        float value = SlotBaseStat(slot, statIndex);
+        if (slot >= 0 && slot < 5 && lobby.transformRemaining != null && lobby.transformRemaining[slot] > 0f)
+        {
+            if (statIndex == 2) value = 50f + SlotBaseStat(slot, 1);
+            if (statIndex == 3) value -= 20f;
+        }
+        if ((statIndex == 2 || statIndex == 3) && lobby.teamBuffRemaining > 0f) value += lobby.teamBuffBonus;
+        if (statIndex == 4 && slot >= 0 && slot < 5 && lobby.shieldRemaining != null && lobby.shieldRemaining[slot] > 0f) value += 75f;
+        return value;
+    }
+
+    private float CurrentStat(int index) => CharacterBaseStat(selectedCharacter, index) + itemStatModifiers[index] + abilityStatModifiers[index];
+
+    private float GetEffectiveStat(int index)
+    {
+        float value = CurrentStat(index);
+        if (index == 2 && mySlot >= 0 && lobby.transformRemaining != null && lobby.transformRemaining[mySlot] > 0f)
+            value = 50f + CurrentStat(1) + itemStatModifiers[2] + abilityStatModifiers[2];
+        if (index == 3 && mySlot >= 0 && lobby.transformRemaining != null && lobby.transformRemaining[mySlot] > 0f)
+            value -= 20f;
+        if ((index == 2 || index == 3) && lobby.teamBuffRemaining > 0f) value += lobby.teamBuffBonus;
+        if (index == 4 && mySlot >= 0 && lobby.shieldRemaining != null && lobby.shieldRemaining[mySlot] > 0f)
+            value += 75f;
+        return value;
+    }
 
     public void AddStatModifier(int statIndex, float amount, bool fromAbility)
     {
         if (statIndex < 0 || statIndex >= baseStats.Length) return;
         if (fromAbility) abilityStatModifiers[statIndex] += amount;
         else itemStatModifiers[statIndex] += amount;
+    }
+
+    private void TryUseAbility(int skill)
+    {
+        if (selectedCharacter != 0 || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f || currentMana < AbilityManaCosts[skill]) return;
+        abilityCooldowns[skill] = AbilityCooldownDurations[skill];
+        if (isHost) HandleAbilityCommand(mySlot, skill);
+        else
+        {
+            currentMana -= AbilityManaCosts[skill];
+            ApplyAbilityEffect(mySlot, skill);
+            SendToHost("ABILITY|" + skill);
+        }
+    }
+
+    private void HandleAbilityCommand(int slot, int skill)
+    {
+        if (slot < 0 || slot >= 5 || skill < 0 || skill > 3 || lobby.characters[slot] != "gitanial") return;
+        int cost = AbilityManaCosts[skill];
+        if (lobby.mana[slot] < cost) return;
+        lobby.mana[slot] -= cost;
+        if (slot == mySlot) currentMana = lobby.mana[slot];
+        ApplyAbilityEffect(slot, skill);
+        BroadcastState();
+    }
+
+    private void ApplyAbilityEffect(int slot, int skill)
+    {
+        switch (skill)
+        {
+            case 0:
+                lobby.dogActive[slot] = true; lobby.dogRemaining[slot] = 60f;
+                lobby.dogHealth[slot] = 50f + .5f * SlotBaseStat(slot,0);
+                EnsureCompanionDog(slot); SyncAuraObjects();
+                break;
+            case 1:
+                lobby.teamBuffRemaining = 5f;
+                lobby.teamBuffBonus = 20f + 2f * SlotBaseStat(slot, 0);
+                foreach(int owner in new List<int>(dogAttackDamage.Keys)) dogAttackDamage[owner]=15f+(dogMaximumHealth[owner]-50f)*2f+lobby.teamBuffBonus;
+                SyncAuraObjects();
+                break;
+            case 2:
+                targetSelectionMode = slot == mySlot;
+                lobby.revealRemaining[slot] = 5f;
+                SyncAuraObjects();
+                break;
+            case 3:
+                lobby.transformRemaining[slot] = 45f;
+                SyncTransformation(slot);
+                break;
+        }
+    }
+
+    private GameObject CreateDogVisual(Transform parent, float scale)
+    {
+        GameObject dog = new GameObject("Gitanial companion dog");
+        if (parent != null) dog.transform.SetParent(parent, false);
+        dog.transform.localScale = Vector3.one * scale;
+        Color tan = new Color(.69f,.48f,.29f), lightTan = new Color(.88f,.72f,.5f), dark = new Color(.2f,.13f,.08f);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(0,.52f,0),new Vector3(.86f,.52f,.45f),tan);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(0,.88f,.32f),new Vector3(.48f,.46f,.43f),lightTan);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(0,.82f,.56f),new Vector3(.16f,.12f,.1f),dark);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(-.25f,1.18f,.3f),new Vector3(.18f,.38f,.16f),tan);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(.25f,1.18f,.3f),new Vector3(.18f,.38f,.16f),tan);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(-.14f,.95f,.48f),new Vector3(.06f,.06f,.05f),dark);
+        AddDogPart(dog.transform,PrimitiveType.Sphere,new Vector3(.14f,.95f,.48f),new Vector3(.06f,.06f,.05f),dark);
+        Transform[] legs = new Transform[4];
+        for(int i=0;i<4;i++)
+        {
+            legs[i] = AddDogPart(dog.transform,PrimitiveType.Capsule,new Vector3(i<2?-.27f:.27f,.25f,i%2==0?-.2f:.22f),new Vector3(.17f,.42f,.17f),tan);
+        }
+        dogLegs[dog] = legs;
+        AddDogPart(dog.transform,PrimitiveType.Capsule,new Vector3(0,.68f,-.48f),new Vector3(.12f,.42f,.12f),tan);
+        return dog;
+    }
+
+    private Transform AddDogPart(Transform parent,PrimitiveType type,Vector3 position,Vector3 scale,Color color)
+    {
+        GameObject part=GameObject.CreatePrimitive(type);part.transform.SetParent(parent,false);part.transform.localPosition=position;part.transform.localScale=scale;
+        Collider collider=part.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+        part.GetComponent<Renderer>().sharedMaterial=CombatMaterial(color);
+        return part.transform;
+    }
+
+    private void EnsureCompanionDog(int slot)
+    {
+        if(companionDogs.ContainsKey(slot)&&companionDogs[slot]!=null)return;
+        if(!gamePlayers.TryGetValue(slot,out Transform owner))return;
+        companionDogs[slot]=CreateDogVisual(null,1f);
+        dogAttackClocks[slot]=0;
+        float maxHealth=SlotBaseStat(slot,0);dogMaximumHealth[slot]=50f+.5f*maxHealth;dogCurrentHealth[slot]=dogMaximumHealth[slot];dogAttackDamage[slot]=15f+maxHealth+(lobby.teamBuffRemaining>0?lobby.teamBuffBonus:0f);
+    }
+
+    private void SyncCompanionDog(int slot)
+    {
+        if(lobby.dogActive[slot] && lobby.dogHealth[slot] > 0f)
+        {
+            EnsureCompanionDog(slot);
+            dogCurrentHealth[slot] = lobby.dogHealth[slot];
+        }
+        else if(companionDogs.TryGetValue(slot,out GameObject dog))
+        { if(dog!=null)Destroy(dog);companionDogs.Remove(slot);dogMaximumHealth.Remove(slot);dogCurrentHealth.Remove(slot);dogAttackDamage.Remove(slot); int key=-slot-1; if(auraObjects.TryGetValue(key,out GameObject aura)){if(aura!=null)Destroy(aura);auraObjects.Remove(key);} }
+    }
+
+    private void SyncTransformation(int slot)
+    {
+        if(!gamePlayers.TryGetValue(slot,out Transform player))return;
+        bool active=lobby.transformRemaining[slot]>0;
+        if(walkRigs.TryGetValue(slot,out WalkRig rig)&&rig.model!=null)rig.model.gameObject.SetActive(!active);
+        if(active)
+        {
+            if(!transformedDogs.ContainsKey(slot)||transformedDogs[slot]==null)
+            {
+                transformedDogs[slot]=CreateDogVisual(player,.85f);
+                transformedDogs[slot].transform.localPosition=Vector3.up*.2f;
+            }
+        }
+        else if(transformedDogs.TryGetValue(slot,out GameObject dog))
+        {if(dog!=null)Destroy(dog);transformedDogs.Remove(slot);}
+    }
+
+    private void SyncAuraObjects()
+    {
+        bool revealForMe=mySlot>=0&&lobby.revealRemaining[mySlot]>0;
+        foreach(KeyValuePair<int,Transform> pair in gamePlayers)
+        {
+            int slot=pair.Key;
+            bool active=lobby.teamBuffRemaining>0||lobby.shieldRemaining[slot]>0||revealForMe;
+            SyncSingleAura(slot,pair.Value,active,new Vector3(0,-.46f,0),new Vector3(1.45f,.035f,1.45f));
+        }
+        foreach(KeyValuePair<int,GameObject> pair in companionDogs)
+        {
+            int key=-pair.Key-1;
+            if(pair.Value!=null)SyncSingleAura(key,pair.Value.transform,lobby.teamBuffRemaining>0,new Vector3(0,-.4f,0),new Vector3(1.8f,.035f,1.8f));
+        }
+    }
+
+    private void SyncSingleAura(int key,Transform parent,bool active,Vector3 position,Vector3 scale)
+    {
+        if(active&&(!auraObjects.ContainsKey(key)||auraObjects[key]==null))
+        {
+            GameObject aura=GameObject.CreatePrimitive(PrimitiveType.Cylinder);aura.name="Golden ally aura";aura.transform.SetParent(parent,false);
+            aura.transform.localPosition=position;aura.transform.localScale=scale;
+            Collider collider=aura.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+            aura.GetComponent<Renderer>().sharedMaterial=CombatMaterial(new Color(1f,.76f,.12f));auraObjects[key]=aura;
+        }
+        else if(!active&&auraObjects.TryGetValue(key,out GameObject aura))
+        {if(aura!=null)Destroy(aura);auraObjects.Remove(key);}
+    }
+
+    private void SyncCombatState()
+    {
+        if(!gameplayBuilt)return;
+        SyncSpider();
+        for(int i=0;i<5;i++)
+        {
+            SyncCompanionDog(i);SyncTransformation(i);
+            if(lobby.attackSequence[i]>lastAttackSequence[i])
+            {
+                lastAttackSequence[i]=lobby.attackSequence[i];
+                PlayAttackVisual(i,new Vector3(lobby.attackDirX[i],lobby.attackDirY[i],lobby.attackDirZ[i]));
+            }
+        }
+        SyncAuraObjects();
+        if(mySlot>=0&&mySlot<5){currentMana=lobby.mana[mySlot];currentHealth=lobby.health[mySlot];}
+    }
+
+    private void UpdateCombatVisuals()
+    {
+        foreach(KeyValuePair<int,GameObject> pair in companionDogs)
+        {
+            if(pair.Value==null||!gamePlayers.TryGetValue(pair.Key,out Transform owner))continue;
+            float attackSpeed=1.5f+(lobby.teamBuffRemaining>0?lobby.teamBuffBonus/30f:0f);
+            float phase=Time.time*attackSpeed*Mathf.PI*2f;
+            Vector3 followPosition=owner.position-owner.forward*.9f+owner.right*.85f+Vector3.up*.2f;
+            bool chasing=spider!=null&&spider.root!=null&&lobby.spiderHealth>0f&&FlatDistance(owner.position,spider.root.position)<=9f;
+            Vector3 destination=followPosition;
+            Vector3 facing=owner.forward;
+            if(chasing)
+            {
+                Vector3 toSpider=spider.root.position-pair.Value.transform.position;
+                toSpider.y=0f;
+                if(toSpider.sqrMagnitude>.001f)
+                {
+                    facing=toSpider.normalized;
+                    destination=spider.root.position-facing*1.15f+Vector3.up*.2f;
+                }
+            }
+            Vector3 previous=pair.Value.transform.position;
+            pair.Value.transform.position=Vector3.MoveTowards(previous,destination,(chasing?4.5f:6f)*Time.deltaTime);
+            bool walking=(pair.Value.transform.position-previous).sqrMagnitude>.0001f;
+            bool inAttackRange=chasing&&FlatDistance(pair.Value.transform.position,spider.root.position)<=1.7f;
+            float attackLunge=inAttackRange?Mathf.Pow(Mathf.Max(0,Mathf.Sin(phase)),12f)*.24f:0f;
+            pair.Value.transform.position+=facing*attackLunge;
+            pair.Value.transform.rotation=Quaternion.LookRotation(facing,Vector3.up);
+            Vector3 scale=Vector3.one*(1f+Mathf.Abs(Mathf.Sin(phase*2f))*.015f);pair.Value.transform.localScale=scale;
+            if(dogLegs.TryGetValue(pair.Value,out Transform[] legs))
+                for(int i=0;i<legs.Length;i++) if(legs[i]!=null) legs[i].localRotation=Quaternion.Euler(walking?Mathf.Sin(phase+(i%2)*Mathf.PI)*34f:0f,0,0);
+        }
+        foreach(KeyValuePair<int,GameObject> pair in transformedDogs)
+        {
+            if(pair.Value==null)continue;
+            float phase=Time.time*7.5f;
+            if(dogLegs.TryGetValue(pair.Value,out Transform[] legs))
+                for(int i=0;i<legs.Length;i++) if(legs[i]!=null) legs[i].localRotation=Quaternion.Euler(Mathf.Sin(phase+(i%2)*Mathf.PI)*25f,0,0);
+        }
+        AnimateSpider();
+    }
+
+    private void SelectShieldTarget(int displayNumber)
+    {
+        if (!targetSelectionMode) return;
+        int target = displayNumber == 0 ? mySlot : -1;
+        if (displayNumber > 0)
+        {
+            int current = 0;
+            for (int slot = 0; slot < 5; slot++)
+            {
+                if (slot == mySlot || string.IsNullOrEmpty(lobby.names[slot])) continue;
+                current++;
+                if (current == displayNumber) { target = slot; break; }
+            }
+        }
+        if (target < 0 || target >= 5 || string.IsNullOrEmpty(lobby.names[target])) return;
+        targetSelectionMode = false;
+        lobby.shieldRemaining[target] = 5f;
+        SyncAuraObjects();
+        if (isHost) BroadcastState(); else SendToHost("SHIELD|" + target);
     }
 
     private void StartNovel()
@@ -453,6 +1184,8 @@ public sealed class FetterMainMenu : MonoBehaviour
         for (int slot = 0; slot < 5; slot++)
         {
             if (string.IsNullOrEmpty(lobby.names[slot])) continue;
+            if (lobby.mana[slot] <= 0f) lobby.mana[slot] = SlotBaseStat(slot,1);
+            if (lobby.health[slot] <= 0f) lobby.health[slot] = SlotBaseStat(slot,0);
             if (Mathf.Abs(lobby.posX[slot]) < .01f && Mathf.Abs(lobby.posZ[slot]) < .01f)
             {
                 lobby.posX[slot] = (slot - 2) * 1.8f;
@@ -465,6 +1198,15 @@ public sealed class FetterMainMenu : MonoBehaviour
             if (root.childCount > 0) walkRigs[slot] = CreateWalkRig(root, root.GetChild(0));
             if (slot == mySlot) localPlayer = root;
         }
+        if (isHost && !lobby.spiderSpawned)
+        {
+            lobby.spiderSpawned = true;
+            lobby.spiderX = 0f;
+            lobby.spiderZ = 11f;
+            lobby.spiderYaw = 180f;
+            lobby.spiderHealth = 50f;
+        }
+        SyncSpider();
         Camera camera = Camera.main;
         if (camera != null)
         {
@@ -473,6 +1215,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             camera.fieldOfView = 62f;
         }
         cameraYaw = localPlayer != null ? localPlayer.eulerAngles.y : 0f;
+        if (mySlot >= 0 && mySlot < 5) currentMana = lobby.mana[mySlot];
         cameraPitch = 15f;
         SetStatsVisible(false);
         if (isHost) BroadcastState();
@@ -571,16 +1314,41 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void UpdateGameplay()
     {
+        for (int i=0;i<abilityCooldowns.Length;i++) abilityCooldowns[i] = Mathf.Max(0f, abilityCooldowns[i] - Time.deltaTime);
+        if (!isHost)
+        {
+            currentHealth = Mathf.Min(GetEffectiveStat(0), currentHealth + Time.deltaTime);
+            currentMana = Mathf.Min(GetEffectiveStat(1), currentMana + Time.deltaTime);
+        }
+        else if (mySlot >= 0) { currentHealth = lobby.health[mySlot]; currentMana = lobby.mana[mySlot]; }
         Keyboard keyboard = Keyboard.current;
-        if (keyboard == null) { ApplyNetworkPlayerTransforms(); AnimateWalkRigs(false); return; }
+        if (keyboard == null) { UpdateStamina(false); ApplyNetworkPlayerTransforms(); AnimateWalkRigs(false); return; }
         if (keyboard.iKey.wasPressedThisFrame) SetStatsVisible(!statsVisible);
         if (keyboard.escapeKey.wasPressedThisFrame && statsVisible) SetStatsVisible(false);
+        if (!statsVisible && selectedCharacter == 0)
+        {
+            if (keyboard.qKey.wasPressedThisFrame) TryUseAbility(0);
+            if (keyboard.eKey.wasPressedThisFrame) TryUseAbility(2);
+            if (keyboard.rKey.wasPressedThisFrame) TryUseAbility(3);
+        }
+        Mouse abilityMouse = Mouse.current;
+        if (!statsVisible && selectedCharacter == 0 && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame) TryUseAbility(1);
+        if (targetSelectionMode)
+        {
+            if (keyboard.digit0Key.wasPressedThisFrame || keyboard.numpad0Key.wasPressedThisFrame) SelectShieldTarget(0);
+            else if (keyboard.digit1Key.wasPressedThisFrame || keyboard.numpad1Key.wasPressedThisFrame) SelectShieldTarget(1);
+            else if (keyboard.digit2Key.wasPressedThisFrame || keyboard.numpad2Key.wasPressedThisFrame) SelectShieldTarget(2);
+            else if (keyboard.digit3Key.wasPressedThisFrame || keyboard.numpad3Key.wasPressedThisFrame) SelectShieldTarget(3);
+            else if (keyboard.digit4Key.wasPressedThisFrame || keyboard.numpad4Key.wasPressedThisFrame) SelectShieldTarget(4);
+        }
         if (statsVisible)
         {
+            UpdateStamina(false);
             ApplyNetworkPlayerTransforms(); AnimateWalkRigs(false); UpdateGameplayCamera(); return;
         }
 
         Mouse mouse = Mouse.current;
+        if (mouse != null && mouse.leftButton.wasPressedThisFrame) TriggerBasicAttack();
         if (mouse != null)
         {
             Vector2 delta = mouse.delta.ReadValue();
@@ -596,17 +1364,21 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (keyboard.sKey.isPressed) movement -= forward;
         if (keyboard.dKey.isPressed) movement += right;
         if (keyboard.aKey.isPressed) movement -= right;
-        if (movement.sqrMagnitude > .001f)
+        bool moving = movement.sqrMagnitude > .001f;
+        bool shiftHeld = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+        bool sprinting = moving && shiftHeld && !staminaExhausted && currentStamina > 0f;
+        UpdateStamina(sprinting);
+        if (moving)
         {
             movement.Normalize();
-            float speed = Mathf.Max(.1f, CurrentStat(6) / 100f * 4f);
+            float speed = Mathf.Max(.1f, GetEffectiveStat(6) / 100f * (sprinting ? 7f : 4f));
             localPlayer.position += movement * speed * Time.deltaTime;
             Quaternion desiredRotation = Quaternion.LookRotation(movement, Vector3.up);
             localPlayer.rotation = Quaternion.Slerp(localPlayer.rotation, desiredRotation, 1f - Mathf.Exp(-8f * Time.deltaTime));
         }
         UpdateGameplayCamera();
         ApplyNetworkPlayerTransforms();
-        AnimateWalkRigs(movement.sqrMagnitude > .001f);
+        AnimateWalkRigs(moving);
 
         movementSendTimer += Time.deltaTime;
         if (movementSendTimer >= .1f)
@@ -621,6 +1393,28 @@ public sealed class FetterMainMenu : MonoBehaviour
                 if (isHost) BroadcastState(); else SendToHost(payload);
             }
         }
+    }
+
+    private void UpdateStamina(bool sprinting)
+    {
+        if (staminaExhausted)
+        {
+            if (Time.time < sprintCooldownUntil) return;
+            currentStamina = Mathf.Min(100f, currentStamina + 22f * Time.deltaTime);
+            if (currentStamina >= 20f) staminaExhausted = false;
+            return;
+        }
+        if (sprinting)
+        {
+            currentStamina = Mathf.Max(0f, currentStamina - 30f * Time.deltaTime);
+            if (currentStamina <= 0f)
+            {
+                staminaExhausted = true;
+                sprintCooldownUntil = Time.time + 2.5f;
+            }
+        }
+        else if (Time.time >= sprintCooldownUntil)
+            currentStamina = Mathf.Min(100f, currentStamina + 22f * Time.deltaTime);
     }
 
     private void UpdateGameplayCamera()
@@ -647,6 +1441,117 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (lobby.posX == null || lobby.posX.Length != 5) lobby.posX = new float[5];
         if (lobby.posZ == null || lobby.posZ.Length != 5) lobby.posZ = new float[5];
         if (lobby.yaw == null || lobby.yaw.Length != 5) lobby.yaw = new float[5];
+        if (lobby.mana == null || lobby.mana.Length != 5) lobby.mana = new float[5];
+        if (lobby.health == null || lobby.health.Length != 5) lobby.health = new float[5];
+        if (lobby.shieldRemaining == null || lobby.shieldRemaining.Length != 5) lobby.shieldRemaining = new float[5];
+        if (lobby.revealRemaining == null || lobby.revealRemaining.Length != 5) lobby.revealRemaining = new float[5];
+        if (lobby.transformRemaining == null || lobby.transformRemaining.Length != 5) lobby.transformRemaining = new float[5];
+        if (lobby.dogActive == null || lobby.dogActive.Length != 5) lobby.dogActive = new bool[5];
+        if (lobby.dogRemaining == null || lobby.dogRemaining.Length != 5) lobby.dogRemaining = new float[5];
+        if (lobby.dogHealth == null || lobby.dogHealth.Length != 5) lobby.dogHealth = new float[5];
+        if (lobby.attackSequence == null || lobby.attackSequence.Length != 5) lobby.attackSequence = new int[5];
+        if (lobby.attackDirX == null || lobby.attackDirX.Length != 5) lobby.attackDirX = new float[5];
+        if (lobby.attackDirY == null || lobby.attackDirY.Length != 5) lobby.attackDirY = new float[5];
+        if (lobby.attackDirZ == null || lobby.attackDirZ.Length != 5) lobby.attackDirZ = new float[5];
+    }
+
+    private void TickHostCombatState()
+    {
+        float dt = Time.deltaTime;
+        bool changed = false;
+        for (int i=0;i<5;i++)
+        {
+            if (string.IsNullOrEmpty(lobby.names[i])) continue;
+            float oldMana = lobby.mana[i], oldHealth = lobby.health[i];
+            lobby.mana[i] = Mathf.Min(SlotBaseStat(i,1), lobby.mana[i] + dt);
+            lobby.health[i] = Mathf.Min(SlotBaseStat(i,0), lobby.health[i] + dt);
+            changed |= Mathf.Abs(oldMana-lobby.mana[i])>.001f || Mathf.Abs(oldHealth-lobby.health[i])>.001f;
+            if (lobby.shieldRemaining[i] > 0) { lobby.shieldRemaining[i] = Mathf.Max(0,lobby.shieldRemaining[i]-dt); changed = true; }
+            if (lobby.revealRemaining[i] > 0) { lobby.revealRemaining[i] = Mathf.Max(0,lobby.revealRemaining[i]-dt); changed = true; }
+            if (lobby.transformRemaining[i] > 0)
+            {
+                lobby.transformRemaining[i] = Mathf.Max(0,lobby.transformRemaining[i]-dt); changed = true;
+                SyncTransformation(i);
+            }
+            if (lobby.dogRemaining[i] > 0)
+            {
+                lobby.dogRemaining[i] = Mathf.Max(0,lobby.dogRemaining[i]-dt); changed = true;
+                if (lobby.dogRemaining[i] <= 0) { lobby.dogActive[i] = false; SyncCompanionDog(i); }
+            }
+        }
+        if (lobby.spiderSpawned && lobby.spiderHealth > 0f)
+        {
+            SyncSpider();
+            Transform target = null;
+            int targetSlot = -1;
+            bool targetIsDog = false;
+            float closest = float.MaxValue;
+            foreach (KeyValuePair<int,Transform> pair in gamePlayers)
+            {
+                if (pair.Value == null || lobby.health[pair.Key] <= 0f) continue;
+                float distance = FlatDistance(spider.root.position, pair.Value.position);
+                if (distance < closest) { closest = distance; target = pair.Value; targetSlot = pair.Key; }
+            }
+            foreach (KeyValuePair<int,GameObject> pair in companionDogs)
+            {
+                if (pair.Value == null || !lobby.dogActive[pair.Key] || lobby.dogHealth[pair.Key] <= 0f) continue;
+                float distance = FlatDistance(spider.root.position, pair.Value.transform.position);
+                if (distance < closest) { closest = distance; target = pair.Value.transform; targetSlot = pair.Key; targetIsDog = true; }
+            }
+            if (target != null)
+            {
+                Vector3 toTarget = target.position - spider.root.position;
+                toTarget.y = 0f;
+                if (toTarget.sqrMagnitude > .0001f)
+                {
+                    lobby.spiderYaw = Quaternion.LookRotation(toTarget.normalized, Vector3.up).eulerAngles.y;
+                    if (closest > 1.35f)
+                    {
+                        Vector3 next = spider.root.position + toTarget.normalized * (2.8f * dt);
+                        lobby.spiderX = next.x;
+                        lobby.spiderZ = next.z;
+                        changed = true;
+                    }
+                    else if (Time.time >= spiderNextAttackTime)
+                    {
+                        float resistance = targetIsDog ? 0f : GetSlotEffectiveStat(targetSlot, 4);
+                        float damage = 15f * 100f / Mathf.Max(1f, 100f + resistance);
+                        if (targetIsDog)
+                        {
+                            lobby.dogHealth[targetSlot] = Mathf.Max(0f, lobby.dogHealth[targetSlot] - damage);
+                            dogCurrentHealth[targetSlot] = lobby.dogHealth[targetSlot];
+                            if (lobby.dogHealth[targetSlot] <= 0f) SyncCompanionDog(targetSlot);
+                        }
+                        else lobby.health[targetSlot] = Mathf.Max(0f, lobby.health[targetSlot] - damage);
+                        spiderNextAttackTime = Time.time + 30f / 100f;
+                        changed = true;
+                    }
+                }
+            }
+            SyncSpider();
+            for (int slot = 0; slot < 5; slot++)
+            {
+                if (!lobby.dogActive[slot] || !gamePlayers.TryGetValue(slot, out Transform owner) || owner == null) continue;
+                if (!companionDogs.TryGetValue(slot, out GameObject dog) || dog == null || lobby.dogHealth[slot] <= 0f) continue;
+                if (FlatDistance(dog.transform.position, spider.root.position) > 1.7f || Time.time < dogNextAttackTime[slot]) continue;
+                float dogDamage = dogAttackDamage.TryGetValue(slot, out float value) ? value : 15f + SlotBaseStat(slot,0);
+                lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - dogDamage);
+                dogNextAttackTime[slot] = Time.time + 1f/1.5f;
+                changed = true;
+                if (lobby.spiderHealth <= 0f) break;
+            }
+            if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
+        }
+        if (lobby.teamBuffRemaining > 0)
+        {
+            lobby.teamBuffRemaining = Mathf.Max(0,lobby.teamBuffRemaining-dt); changed = true;
+            if(lobby.teamBuffRemaining<=0)
+                foreach(int owner in new List<int>(dogAttackDamage.Keys)) dogAttackDamage[owner]=15f+(dogMaximumHealth[owner]-50f)*2f;
+        }
+        SyncAuraObjects();
+        if (mySlot >= 0) { currentMana = lobby.mana[mySlot]; currentHealth = lobby.health[mySlot]; }
+        hostCombatBroadcastTimer += dt;
+        if (hostCombatBroadcastTimer >= .15f && changed) { hostCombatBroadcastTimer = 0; BroadcastState(); }
     }
 
     private void ApplyNetworkPlayerTransforms()
@@ -720,7 +1625,14 @@ public sealed class FetterMainMenu : MonoBehaviour
         SetCharacterPreview(selectedCharacter);
         if (mySlot >= 0)
         {
-            if (isHost) { lobby.characters[mySlot] = CharacterNames[selectedCharacter]; lobby.confirmed[mySlot] = false; BroadcastState(); }
+            if (isHost)
+            {
+                lobby.characters[mySlot] = CharacterNames[selectedCharacter];
+                lobby.mana[mySlot] = SlotBaseStat(mySlot,1);
+                lobby.health[mySlot] = SlotBaseStat(mySlot,0);
+                lobby.confirmed[mySlot] = false;
+                BroadcastState();
+            }
             else SendToHost("PICK|" + CharacterNames[selectedCharacter]);
         }
     }
@@ -812,7 +1724,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         {
             listener = new TcpListener(IPAddress.Any, Port); listener.Start(); isHost = true; mySlot = 0;
             hostIpAddress = GetLocalIPv4Address();
-            lobby = new LobbyState(); lobby.names[0] = nickname; lobby.characters[0] = CharacterNames[selectedCharacter];
+            lobby = new LobbyState(); lobby.names[0] = nickname; lobby.characters[0] = CharacterNames[selectedCharacter]; lobby.mana[0] = CharacterBaseStat(selectedCharacter,1); lobby.health[0] = CharacterBaseStat(selectedCharacter,0);
             networkMessage = "Ожидание игроков"; page = Page.Lobby;
         }
         catch (Exception e) { networkMessage = "Не удалось создать лобби: " + e.Message; }
@@ -931,10 +1843,18 @@ public sealed class FetterMainMenu : MonoBehaviour
             BroadcastState(); return;
         }
         string[] parts = item.line.Split('|');
-        if (parts[0] == "JOIN" && parts.Length > 1) { lobby.names[item.slot] = parts[1]; lobby.characters[item.slot] = CharacterNames[0]; }
+        if (parts[0] == "JOIN" && parts.Length > 1) { lobby.names[item.slot] = parts[1]; lobby.characters[item.slot] = CharacterNames[0]; lobby.mana[item.slot] = SlotBaseStat(item.slot,1); lobby.health[item.slot] = SlotBaseStat(item.slot,0); }
         else if (parts[0] == "PICK" && parts.Length > 1 && Array.IndexOf(CharacterNames, parts[1]) >= 0)
-        { lobby.characters[item.slot] = parts[1]; lobby.confirmed[item.slot] = false; }
+        { lobby.characters[item.slot] = parts[1]; lobby.mana[item.slot] = SlotBaseStat(item.slot,1); lobby.health[item.slot] = SlotBaseStat(item.slot,0); lobby.confirmed[item.slot] = false; }
         else if (parts[0] == "CONFIRM") lobby.confirmed[item.slot] = true;
+        else if (parts[0] == "ABILITY" && parts.Length > 1 && int.TryParse(parts[1],out int skill)) HandleAbilityCommand(item.slot,skill);
+        else if (parts[0] == "SHIELD" && parts.Length > 1 && int.TryParse(parts[1],out int target) && target>=0 && target<5)
+        { lobby.shieldRemaining[target]=5f; SyncAuraObjects(); }
+        else if (parts[0] == "ATTACK" && parts.Length>=4 &&
+            float.TryParse(parts[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float dx) &&
+            float.TryParse(parts[2],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float dy) &&
+            float.TryParse(parts[3],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float dz))
+            RegisterAttack(item.slot,new Vector3(dx,dy,dz));
         else if (parts[0] == "MOVE" && parts.Length >= 4 &&
             float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float x) &&
             float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float z) &&
@@ -957,6 +1877,7 @@ public sealed class FetterMainMenu : MonoBehaviour
                 int index = Array.IndexOf(CharacterNames, lobby.characters[mySlot]);
                 if (index >= 0 && index != selectedCharacter) { selectedCharacter = index; SetCharacterPreview(index); }
             }
+            SyncCombatState();
             if (lobby.started)
             {
                 networkMessage = "";
