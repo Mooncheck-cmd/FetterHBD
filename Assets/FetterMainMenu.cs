@@ -1839,14 +1839,12 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         string[] keys = { "Q", "ПКМ", "E", "R" };
 
-        int[] costs = { 50, 15, 20, 100 };
-        float[] durations = { GetAbilityCooldownDuration(0), GetAbilityCooldownDuration(1), GetAbilityCooldownDuration(2), GetAbilityCooldownDuration(3) };
         int[] costs = selectedCharacter == 2
             ? LVAbilityManaCosts
-            : new[] { 50, 15, 20, 100 };
+            : AbilityManaCosts;
         float[] durations = selectedCharacter == 2
             ? LVAbilityCooldownDurations
-            : new[] { 60f, 15f, 30f, 120f };
+            : new[] { GetAbilityCooldownDuration(0), GetAbilityCooldownDuration(1), GetAbilityCooldownDuration(2), GetAbilityCooldownDuration(3) };
 
         float size = 66*s, gap = 13*s, total = size*4 + gap*3;
         float x = (Screen.width-total)*.5f, y = Screen.height-size-30*s;
@@ -3260,7 +3258,7 @@ public sealed class FetterMainMenu : MonoBehaviour
                             else
                             {
                                 if (targetCharacter == 2 && lobby.shieldRemaining[targetSlot] > 0f) damage *= .4f;
-                                lobby.health[targetSlot] = Mathf.Max(0f, lobby.health[targetSlot] - damage);
+                                DamagePlayer(targetSlot, damage);
                             }
                         }
                         else
@@ -3269,8 +3267,6 @@ public sealed class FetterMainMenu : MonoBehaviour
                             dogCurrentHealth[targetSlot] = lobby.dogHealth[targetSlot];
                             if (lobby.dogHealth[targetSlot] <= 0f) SyncCompanionDog(targetSlot);
                         }
-
-                        else DamagePlayer(targetSlot,damage);
 
                         spiderNextAttackTime = Time.time + 30f / 100f;
                         changed = true;
