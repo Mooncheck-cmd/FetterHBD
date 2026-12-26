@@ -30,6 +30,9 @@ public sealed class FetterMainMenu : MonoBehaviour
         public float[] transformRemaining = new float[5];
         public float[] lvBananaRemaining = new float[5];
         public float[] lvInvisibleRemaining = new float[5];
+        public float[] magicOrbitRemaining = new float[5];
+        public int[] magicWaveSequence = new int[5];
+        public int[] magicExplosionSequence = new int[5];
         public bool[] dogActive = new bool[5];
         public float[] dogRemaining = new float[5];
         public float[] dogHealth = new float[5];
@@ -72,6 +75,15 @@ public sealed class FetterMainMenu : MonoBehaviour
         public Transform transform;
         public Vector3 velocity;
         public float remaining;
+        public bool homing;
+        public int ownerSlot;
+    }
+    private sealed class WaveFx
+    {
+        public Transform transform;
+        public float duration;
+        public float radius;
+        public float elapsed;
     }
     private sealed class SpiderMotion
     {
@@ -100,6 +112,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     private readonly Dictionary<int, GameObject> companionDogs = new Dictionary<int, GameObject>();
     private readonly Dictionary<int, GameObject> transformedDogs = new Dictionary<int, GameObject>();
     private readonly Dictionary<int, GameObject[]> lvQBananas = new Dictionary<int, GameObject[]>();
+    private readonly Dictionary<int, GameObject[]> magicQOrbs = new Dictionary<int, GameObject[]>();
     private readonly Dictionary<int, GameObject> auraObjects = new Dictionary<int, GameObject>();
     private readonly Dictionary<int, float> dogMaximumHealth = new Dictionary<int, float>();
     private readonly Dictionary<int, float> dogCurrentHealth = new Dictionary<int, float>();
@@ -108,8 +121,12 @@ public sealed class FetterMainMenu : MonoBehaviour
     private readonly float[] dogNextAttackTime = new float[5];
     private SpiderMotion spider;
     private readonly List<ProjectileFx> projectileEffects = new List<ProjectileFx>();
+    private readonly List<WaveFx> waveEffects = new List<WaveFx>();
     private readonly float[] dogAttackClocks = new float[5];
     private readonly float[] lvBananaNextAttackTime = new float[5];
+    private readonly bool[,] magicQLineHasHit = new bool[5, 8];
+    private readonly int[] lastMagicWaveSequence = new int[5];
+    private readonly int[] lastMagicExplosionSequence = new int[5];
     private float previewYaw;
     private float dialogueStartedAt;
     private float transitionStartedAt;
@@ -140,6 +157,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     private readonly Dictionary<int, WalkRig> walkRigs = new Dictionary<int, WalkRig>();
     private readonly float[] baseStats = { 100, 100, 100, 100, 100, 100, 100 };
     private static readonly float[] GitanialStats = { 100, 110, 10, 50, 10, 0, 100 };
+    private static readonly float[] MagicRangedStats = { 100, 110, 10, 50, 10, 0, 100 };
     private static readonly float[] LVStats = { 100, 110, 25, 50, 10, 0, 100 };
     private readonly float[] itemStatModifiers = new float[7];
     private readonly float[] abilityStatModifiers = new float[7];
@@ -151,6 +169,8 @@ public sealed class FetterMainMenu : MonoBehaviour
     private static readonly float[] AbilityCooldownDurations = { 60f, 15f, 30f, 120f };
     private static readonly int[] LVAbilityManaCosts = { 35, 1, 50, 100 };
     private static readonly float[] LVAbilityCooldownDurations = { 40f, 0f, 60f, 120f };
+    private static readonly int[] MagicRangedAbilityManaCosts = { 15, 5, 20, 100 };
+    private static readonly float[] MagicRangedAbilityCooldownDurations = { 15f, 0f, 30f, 120f };
     private static readonly string[] AbilityDescriptions =
     {
         "Создаёт рядом светло-коричневую собаку на 60 секунд. Здоровье: 50 + 0,5 за каждую единицу твоего максимального HP. Урон: 15 + 1 за каждую единицу максимального HP. Скорость атаки: 1,5 атаки в секунду. Над собакой отображается полоска здоровья без цифр.",
@@ -164,6 +184,13 @@ public sealed class FetterMainMenu : MonoBehaviour
         "Выстрел концентрированным лучом банана по цели. Прицел следует за курсором мыши.",
         "Создаёт прозрачный барьер вокруг LV на 10 секунд. Барьер снижает получаемый урон на 60%.",
         "LV исчезает из мира на 10 секунд, затем возрождается с полным здоровьем и маной."
+    };
+    private static readonly string[] MagicRangedAbilityDescriptions =
+    {
+        "На 5 секунд создаёт вокруг персонажа равномерно расположенные вращающиеся линии магических шаров. Попадание линии наносит 15 урона.",
+        "Базовая атака: самонаводящийся магический шар, 15 урона за попадание и 5 маны.",
+        "Выпускает расширяющуюся волну, наносящую противникам в радиусе 10 метров 20 урона.",
+        "Создаёт взрыв вокруг персонажа в радиусе 15 метров, наносящий 500 урона."
     };
     private static readonly string[] CharacterNames = { "gitanial", "Mooncheck", "LV", "Fetter", "Teodoro" };
     private static readonly string[] CharacterModelFiles = { "Character01_Uniform", "Character02_HoodedParka", "Character03_GlassesPortrait", "Character04_BlackTee", "Character05_LongCoat" };
@@ -531,16 +558,18 @@ public sealed class FetterMainMenu : MonoBehaviour
         for (int i = 0; i < 4; i++)
         {
             Rect slot = new Rect(centerX + i*(abilityW+abilityGap), panel.y + 100*s, abilityW, 64*s);
-            if ((selectedCharacter == 0 || selectedCharacter == 2) && slot.Contains(inventoryAbilityMouse)) hoveredInventoryAbility = i;
+            if ((selectedCharacter == 0 || selectedCharacter == 2 || IsMagicRangedCharacter(selectedCharacter)) && slot.Contains(inventoryAbilityMouse)) hoveredInventoryAbility = i;
             GUI.DrawTexture(slot, buttonTexture);
-            if (selectedCharacter == 0 || selectedCharacter == 2)
+            if (selectedCharacter == 0 || selectedCharacter == 2 || IsMagicRangedCharacter(selectedCharacter))
             {
                 GUI.DrawTexture(new Rect(slot.x+slot.width*.2f,slot.y+4*s,slot.width*.6f,slot.height-8*s),abilityIcons[i],ScaleMode.ScaleToFit,true);
-                int manaCost = selectedCharacter == 2 ? LVAbilityManaCosts[i] : AbilityManaCosts[i];
+                int manaCost = AbilityManaCost(selectedCharacter, i);
                 GUI.Label(new Rect(slot.xMax-34*s,slot.y,32*s,22*s),manaCost.ToString(),small);
+                GUI.Label(new Rect(slot.x,slot.yMax,slot.width,22*s),selectedCharacter == 0 ? new[] { "Q", "ПКМ", "E", "R" }[i] :
+                    selectedCharacter == 2 ? new[] { "Q", "ПКМ", "E", "R" }[i] :
+                    new[] { "Q", "ЛКМ", "E", "R" }[i],small);
             }
             else GUI.Label(slot, new[] { "Q", "ПКМ", "E", "R" }[i], small);
-            if (selectedCharacter == 0) GUI.Label(new Rect(slot.x,slot.yMax,slot.width,22*s),new[] { "Q", "ПКМ", "E", "R" }[i],small);
         }
         GUI.Label(new Rect(centerX, panel.y + 186*s, centerW, 34*s), "ПРЕДМЕТЫ", small);
         string[] itemKeys = { "Z", "X", "C", "Space", "V", "B" };
@@ -571,6 +600,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         string[] names = { "Q · Призыв собаки", "ПКМ · Боевой клич", "E · Защитный щит", "R · Облик собаки" };
         string[] lvNames = { "Q · Банановая крутилка", "ПКМ · Луч банана", "E · Барьер LV", "R · Исчезновение" };
+        string[] magicNames = { "Q · Орбита шаров", "ЛКМ · Магический шар", "E · Волна", "R · Взрыв" };
         Rect tooltip = new Rect(mousePosition.x + 18*s, mousePosition.y + 18*s, 370*s, 230*s);
         if (tooltip.xMax > Screen.width - 8*s) tooltip.x = mousePosition.x - tooltip.width - 14*s;
         if (tooltip.yMax > Screen.height - 8*s) tooltip.y = Screen.height - tooltip.height - 8*s;
@@ -580,9 +610,11 @@ public sealed class FetterMainMenu : MonoBehaviour
         GUI.DrawTexture(tooltip, Texture2D.whiteTexture);
         GUI.color = Color.white;
         bool lv = selectedCharacter == 2;
-        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), lv ? lvNames[abilityIndex] : names[abilityIndex], panelTitle);
-        int manaCost = lv ? LVAbilityManaCosts[abilityIndex] : AbilityManaCosts[abilityIndex];
-        float cooldown = lv ? LVAbilityCooldownDurations[abilityIndex] : AbilityCooldownDurations[abilityIndex];
+        bool magicRanged = IsMagicRangedCharacter(selectedCharacter);
+        string abilityName = lv ? lvNames[abilityIndex] : magicRanged ? magicNames[abilityIndex] : names[abilityIndex];
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), abilityName, panelTitle);
+        int manaCost = AbilityManaCost(selectedCharacter, abilityIndex);
+        float cooldown = AbilityCooldownDuration(selectedCharacter, abilityIndex);
         GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 38*s, tooltip.width - 26*s, 24*s),
             "Мана: " + manaCost + "   ·   Перезарядка: " + cooldown.ToString("0") + " сек.", small);
         GUIStyle descriptionStyle = new GUIStyle(small)
@@ -591,7 +623,8 @@ public sealed class FetterMainMenu : MonoBehaviour
             alignment = TextAnchor.UpperLeft,
             wordWrap = true
         };
-        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 66*s, tooltip.width - 26*s, tooltip.height - 76*s), lv ? LVAbilityDescriptions[abilityIndex] : AbilityDescriptions[abilityIndex], descriptionStyle);
+        string description = lv ? LVAbilityDescriptions[abilityIndex] : magicRanged ? MagicRangedAbilityDescriptions[abilityIndex] : AbilityDescriptions[abilityIndex];
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 66*s, tooltip.width - 26*s, tooltip.height - 76*s), description, descriptionStyle);
     }
 
     private void DrawShieldTargetNumbers(float s)
@@ -755,7 +788,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         if (spider == null || spider.root == null || lobby.spiderHealth <= 0f || !gamePlayers.TryGetValue(slot, out Transform actor)) return;
         int character = Array.IndexOf(CharacterNames, lobby.characters[slot]);
-        bool ranged = character == 0 || character == 4;
+        bool ranged = character == 0 || character == 1 || character == 4;
         if (character == 0 && lobby.transformRemaining[slot] > 0f) ranged = false;
         Vector3 delta = spider.root.position + Vector3.up*.85f - (actor.position + Vector3.up*1.35f);
         bool hit;
@@ -764,7 +797,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             Vector3 aim = direction.normalized;
             float along = Vector3.Dot(delta, aim);
             Vector3 nearest = aim * along;
-            float shotRange = character == 2 ? 154f : 22f;
+            float shotRange = character == 1 || character == 4 ? 240f : character == 2 ? 154f : 22f;
             float shotRadius = character == 2 ? 8.75f : 1.25f;
             hit = along > 0f && along < shotRange && (delta-nearest).sqrMagnitude < shotRadius * shotRadius;
         }
@@ -775,7 +808,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             hit = flatDelta.magnitude < 2.4f && Vector3.Dot(flatDelta.normalized, flatDirection) > .15f;
         }
         if (!hit) return;
-        float damage = GetSlotEffectiveStat(slot, 2);
+        float damage = (character == 1 || character == 4) ? 15f : GetSlotEffectiveStat(slot, 2);
         lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - damage);
         if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
     }
@@ -786,6 +819,18 @@ public sealed class FetterMainMenu : MonoBehaviour
         float speed=Mathf.Max(1f,GetEffectiveStat(3));
         attackCooldownUntil=Time.time+30f/speed;
         Vector3 direction=GetCursorAimDirection(localPlayer.position);
+        int character = selectedCharacter;
+        if (character == 1 || character == 4)
+        {
+            if (currentMana < 5f) return;
+            currentMana -= 5f;
+            if (isHost)
+            {
+                lobby.mana[mySlot] = Mathf.Max(0f, lobby.mana[mySlot] - 5f);
+                currentMana = lobby.mana[mySlot];
+            }
+            else SendToHost("MAGICMANA");
+        }
         if(isHost) { RegisterAttack(mySlot,direction); BroadcastState(); }
         else SendToHost("ATTACK|"+direction.x.ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+direction.y.ToString("R",System.Globalization.CultureInfo.InvariantCulture)+"|"+direction.z.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -809,22 +854,43 @@ public sealed class FetterMainMenu : MonoBehaviour
         lobby.attackDirX[slot]=direction.x;lobby.attackDirY[slot]=direction.y;lobby.attackDirZ[slot]=direction.z;
         lastAttackSequence[slot]=lobby.attackSequence[slot];
         PlayAttackVisual(slot,direction);
-        if (isHost) TryHitSpider(slot, direction);
+        int character = Array.IndexOf(CharacterNames, lobby.characters[slot]);
+        if (isHost && !IsMagicRangedCharacter(character)) TryHitSpider(slot, direction);
     }
 
     private void PlayAttackVisual(int slot,Vector3 direction)
     {
         if(!gamePlayers.TryGetValue(slot,out Transform actor)||actor==null)return;
         int character=Array.IndexOf(CharacterNames,lobby.characters[slot]);
-        bool ranged=character==0||character==4;
+        bool ranged=character==0||character==1||character==4;
         if(character==0&&lobby.transformRemaining[slot]>0)ranged=false;
         direction.Normalize();
         if(ranged)
         {
+            if (character == 1 || character == 4)
+            {
+                GameObject orb=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                orb.name="Magic orb";
+                orb.transform.position=actor.position+Vector3.up*1.45f+direction*.65f;
+                orb.transform.localScale=Vector3.one*.34f;
+                Collider orbCollider=orb.GetComponent<Collider>();if(orbCollider!=null)Destroy(orbCollider);
+                Renderer orbRenderer=orb.GetComponent<Renderer>();
+                orbRenderer.sharedMaterial=CombatMaterial(character==1
+                    ? new Color(.25f,.65f,1f,1f)
+                    : new Color(.78f,.35f,1f,1f));
+                projectileEffects.Add(new ProjectileFx{
+                    transform=orb.transform,
+                    velocity=direction*18f,
+                    remaining=24f,
+                    homing=true,
+                    ownerSlot=slot
+                });
+                return;
+            }
             GameObject shot=GameObject.CreatePrimitive(PrimitiveType.Sphere);
             shot.name="Attack projectile";shot.transform.position=actor.position+Vector3.up*1.45f+direction*.75f;shot.transform.localScale=Vector3.one*.24f;
-            Collider collider=shot.GetComponent<Collider>();if(collider!=null)Destroy(collider);
-            Renderer renderer=shot.GetComponent<Renderer>();renderer.sharedMaterial=CombatMaterial(new Color(.45f,.82f,1f));
+            Collider shotCollider=shot.GetComponent<Collider>();if(shotCollider!=null)Destroy(shotCollider);
+            Renderer shotRenderer=shot.GetComponent<Renderer>();shotRenderer.sharedMaterial=CombatMaterial(new Color(.45f,.82f,1f));
             projectileEffects.Add(new ProjectileFx{transform=shot.transform,velocity=direction*22f,remaining=1.5f});
         }
         else
@@ -833,7 +899,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             if(flat.sqrMagnitude<.01f)flat=actor.forward;else flat.Normalize();
             GameObject swipe=GameObject.CreatePrimitive(PrimitiveType.Cube);
             swipe.name="Melee attack";swipe.transform.position=actor.position+Vector3.up*1.15f+flat*.85f;swipe.transform.rotation=Quaternion.LookRotation(flat);swipe.transform.localScale=new Vector3(1.15f,.12f,.55f);
-            Collider collider=swipe.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+            Collider swipeCollider=swipe.GetComponent<Collider>();if(swipeCollider!=null)Destroy(swipeCollider);
             swipe.GetComponent<Renderer>().sharedMaterial=CombatMaterial(new Color(1f,.88f,.48f,.78f));
             Destroy(swipe,.16f);
         }
@@ -851,6 +917,22 @@ public sealed class FetterMainMenu : MonoBehaviour
         {
             ProjectileFx fx=projectileEffects[i];
             if(fx.transform==null){projectileEffects.RemoveAt(i);continue;}
+            if (fx.homing && spider != null && spider.root != null && lobby.spiderHealth > 0f)
+            {
+                Vector3 target=spider.root.position+Vector3.up*.85f;
+                Vector3 desired=(target-fx.transform.position).normalized*18f;
+                fx.velocity=Vector3.Lerp(fx.velocity,desired,1f-Mathf.Exp(-5f*Time.deltaTime));
+                if(fx.velocity.sqrMagnitude>.001f)
+                    fx.transform.rotation=Quaternion.LookRotation(fx.velocity.normalized,Vector3.up);
+                if (isHost && Vector3.Distance(fx.transform.position, target) < 1.25f)
+                {
+                    lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - 15f);
+                    if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
+                    Destroy(fx.transform.gameObject);
+                    projectileEffects.RemoveAt(i);
+                    continue;
+                }
+            }
             fx.transform.position+=fx.velocity*Time.deltaTime;fx.remaining-=Time.deltaTime;
             if(fx.remaining<=0){Destroy(fx.transform.gameObject);projectileEffects.RemoveAt(i);}
         }
@@ -883,13 +965,10 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void DrawAbilityHud(float s)
     {
-        string[] keys = { "Q", "ПКМ", "E", "R" };
-        int[] costs = selectedCharacter == 2
-            ? LVAbilityManaCosts
-            : new[] { 50, 15, 20, 100 };
-        float[] durations = selectedCharacter == 2
-            ? LVAbilityCooldownDurations
-            : new[] { 60f, 15f, 30f, 120f };
+        bool magicRanged = IsMagicRangedCharacter(selectedCharacter);
+        string[] keys = magicRanged ? new[] { "Q", "ЛКМ", "E", "R" } : new[] { "Q", "ПКМ", "E", "R" };
+        int[] costs = selectedCharacter == 2 ? LVAbilityManaCosts : magicRanged ? MagicRangedAbilityManaCosts : AbilityManaCosts;
+        float[] durations = selectedCharacter == 2 ? LVAbilityCooldownDurations : magicRanged ? MagicRangedAbilityCooldownDurations : AbilityCooldownDurations;
         float size = 66*s, gap = 13*s, total = size*4 + gap*3;
         float x = (Screen.width-total)*.5f, y = Screen.height-size-30*s;
         for (int i=0;i<4;i++)
@@ -914,7 +993,7 @@ public sealed class FetterMainMenu : MonoBehaviour
                 if (cooldown > 0) GUI.Label(slot,Mathf.CeilToInt(cooldown).ToString(),panelTitle);
                 else if (!enoughMana) GUI.Label(slot,"Мало маны",small);
             }
-            else if (selectedCharacter == 2)
+            else if (selectedCharacter == 2 || magicRanged)
             {
                 float cooldown = abilityCooldowns[i];
                 bool enoughMana = currentMana >= costs[i];
@@ -931,19 +1010,24 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         if (statIndex < 0 || statIndex >= 7) return 0f;
         if (characterIndex == 0) return GitanialStats[statIndex];
+        if (IsMagicRangedCharacter(characterIndex)) return MagicRangedStats[statIndex];
         if (characterIndex == 2) return LVStats[statIndex];
         return 100f;
     }
 
+    private static bool IsMagicRangedCharacter(int characterIndex) => characterIndex == 1 || characterIndex == 4;
+
     private static int AbilityManaCost(int characterIndex, int skill)
     {
         if (characterIndex == 2) return skill >= 0 && skill < LVAbilityManaCosts.Length ? LVAbilityManaCosts[skill] : 0;
+        if (IsMagicRangedCharacter(characterIndex)) return skill >= 0 && skill < MagicRangedAbilityManaCosts.Length ? MagicRangedAbilityManaCosts[skill] : 0;
         return skill >= 0 && skill < AbilityManaCosts.Length ? AbilityManaCosts[skill] : 0;
     }
 
     private static float AbilityCooldownDuration(int characterIndex, int skill)
     {
         if (characterIndex == 2) return skill >= 0 && skill < LVAbilityCooldownDurations.Length ? LVAbilityCooldownDurations[skill] : 0f;
+        if (IsMagicRangedCharacter(characterIndex)) return skill >= 0 && skill < MagicRangedAbilityCooldownDurations.Length ? MagicRangedAbilityCooldownDurations[skill] : 0f;
         return skill >= 0 && skill < AbilityCooldownDurations.Length ? AbilityCooldownDurations[skill] : 0f;
     }
 
@@ -991,7 +1075,7 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void TryUseAbility(int skill)
     {
-        if ((selectedCharacter != 0 && selectedCharacter != 2) || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f) return;
+        if ((selectedCharacter != 0 && selectedCharacter != 2 && !IsMagicRangedCharacter(selectedCharacter)) || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f) return;
         int cost = AbilityManaCost(selectedCharacter, skill);
         if (currentMana < cost) return;
         abilityCooldowns[skill] = AbilityCooldownDuration(selectedCharacter, skill);
@@ -1000,7 +1084,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         else
         {
             currentMana -= cost;
-            if (skill != 1) ApplyAbilityEffect(mySlot, skill, aim);
+            if (skill != 1 && !IsMagicRangedCharacter(selectedCharacter)) ApplyAbilityEffect(mySlot, skill, aim);
             SendToHost(selectedCharacter == 2
                 ? "ABILITY|" + skill + "|" + aim.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + aim.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + aim.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
                 : "ABILITY|" + skill);
@@ -1016,7 +1100,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         if (slot < 0 || slot >= 5 || skill < 0 || skill > 3) return;
         int character = Array.IndexOf(CharacterNames, lobby.characters[slot]);
-        if (character != 0 && character != 2) return;
+        if (character != 0 && character != 2 && !IsMagicRangedCharacter(character)) return;
         int cost = AbilityManaCost(character, skill);
         if (lobby.mana[slot] < cost) return;
         lobby.mana[slot] -= cost;
@@ -1032,9 +1116,44 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void ApplyAbilityEffect(int slot, int skill, Vector3 aim)
     {
+        EnsureStateArrays();
         int character = slot >= 0 && slot < 5
             ? Array.IndexOf(CharacterNames, lobby.characters[slot])
             : selectedCharacter;
+        if (IsMagicRangedCharacter(character))
+        {
+            switch (skill)
+            {
+                case 0:
+                    lobby.magicOrbitRemaining[slot] = 5f;
+                    for (int line = 0; line < 8; line++) magicQLineHasHit[slot, line] = false;
+                    EnsureMagicQOrbs(slot);
+                    break;
+                case 2:
+                    lobby.magicWaveSequence[slot]++;
+                    if (slot == mySlot) lastMagicWaveSequence[slot] = lobby.magicWaveSequence[slot];
+                    SpawnMagicWave(slot, 10f, new Color(.25f, .75f, 1f, .72f));
+                    if (isHost && spider != null && spider.root != null && lobby.spiderHealth > 0f &&
+                        gamePlayers.TryGetValue(slot, out Transform waveOwner) && FlatDistance(waveOwner.position, spider.root.position) <= 10f)
+                    {
+                        lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - 20f);
+                        if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
+                    }
+                    break;
+                case 3:
+                    lobby.magicExplosionSequence[slot]++;
+                    if (slot == mySlot) lastMagicExplosionSequence[slot] = lobby.magicExplosionSequence[slot];
+                    SpawnMagicWave(slot, 15f, new Color(1f, .47f, .16f, .8f));
+                    if (isHost && spider != null && spider.root != null && lobby.spiderHealth > 0f &&
+                        gamePlayers.TryGetValue(slot, out Transform explosionOwner) && FlatDistance(explosionOwner.position, spider.root.position) <= 15f)
+                    {
+                        lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - 500f);
+                        if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
+                    }
+                    break;
+            }
+            return;
+        }
         if (character == 2)
         {
             switch (skill)
@@ -1083,6 +1202,52 @@ public sealed class FetterMainMenu : MonoBehaviour
                 SyncTransformation(slot);
                 break;
         }
+    }
+
+    private void EnsureMagicQOrbs(int slot)
+    {
+        if (!gamePlayers.TryGetValue(slot, out Transform owner) || owner == null) return;
+        if (magicQOrbs.TryGetValue(slot, out GameObject[] existing) && existing != null)
+        {
+            for (int i = 0; i < existing.Length; i++) if (existing[i] != null) return;
+        }
+        GameObject[] orbs = new GameObject[24];
+        Color color = slot >= 0 && slot < 5 && lobby.characters[slot] == CharacterNames[4]
+            ? new Color(.78f, .35f, 1f) : new Color(.25f, .65f, 1f);
+        Material material = CombatMaterial(color);
+        for (int i = 0; i < orbs.Length; i++)
+        {
+            GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            orb.name = "Magic Q orbit orb";
+            orb.transform.SetParent(owner, false);
+            orb.transform.localScale = Vector3.one * .28f;
+            Collider orbCollider = orb.GetComponent<Collider>();
+            if (orbCollider != null) Destroy(orbCollider);
+            orb.GetComponent<Renderer>().sharedMaterial = material;
+            orbs[i] = orb;
+        }
+        magicQOrbs[slot] = orbs;
+    }
+
+    private void RemoveMagicQOrbs(int slot)
+    {
+        if (!magicQOrbs.TryGetValue(slot, out GameObject[] orbs)) return;
+        if (orbs != null)
+            for (int i = 0; i < orbs.Length; i++) if (orbs[i] != null) Destroy(orbs[i]);
+        magicQOrbs.Remove(slot);
+    }
+
+    private void SpawnMagicWave(int slot, float radius, Color color)
+    {
+        if (!gamePlayers.TryGetValue(slot, out Transform owner) || owner == null) return;
+        GameObject wave = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        wave.name = radius >= 15f ? "Magic explosion" : "Magic wave";
+        wave.transform.position = owner.position + Vector3.up * .12f;
+        wave.transform.localScale = new Vector3(.1f, .035f, .1f);
+        Collider waveCollider = wave.GetComponent<Collider>();
+        if (waveCollider != null) Destroy(waveCollider);
+        wave.GetComponent<Renderer>().sharedMaterial = CombatMaterial(color);
+        waveEffects.Add(new WaveFx { transform = wave.transform, duration = .65f, radius = radius, elapsed = 0f });
     }
 
     private void EnsureLVBananas(int slot)
@@ -1322,12 +1487,28 @@ public sealed class FetterMainMenu : MonoBehaviour
     private void SyncCombatState()
     {
         if(!gameplayBuilt)return;
+        EnsureStateArrays();
         SyncSpider();
         for(int i=0;i<5;i++)
         {
             SyncCompanionDog(i);SyncTransformation(i);
             if (lobby.lvBananaRemaining[i] > 0f) EnsureLVBananas(i);
             else RemoveLVBananas(i);
+            if (lobby.magicOrbitRemaining[i] > 0f) EnsureMagicQOrbs(i);
+            else RemoveMagicQOrbs(i);
+            if (gamePlayers.TryGetValue(i, out Transform eventOwner) && eventOwner != null)
+            {
+                if (lobby.magicWaveSequence[i] > lastMagicWaveSequence[i])
+                {
+                    lastMagicWaveSequence[i] = lobby.magicWaveSequence[i];
+                    SpawnMagicWave(i, 10f, new Color(.25f, .75f, 1f, .72f));
+                }
+                if (lobby.magicExplosionSequence[i] > lastMagicExplosionSequence[i])
+                {
+                    lastMagicExplosionSequence[i] = lobby.magicExplosionSequence[i];
+                    SpawnMagicWave(i, 15f, new Color(1f, .47f, .16f, .8f));
+                }
+            }
             SyncLVInvisibility(i);
             if(lobby.attackSequence[i]>lastAttackSequence[i])
             {
@@ -1341,6 +1522,38 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void UpdateCombatVisuals()
     {
+        foreach (KeyValuePair<int, GameObject[]> pair in magicQOrbs)
+        {
+            if (!gamePlayers.TryGetValue(pair.Key, out Transform owner) || owner == null || pair.Value == null) continue;
+            float spin = Time.time * 170f * Mathf.Deg2Rad;
+            for (int line = 0; line < 8; line++)
+            {
+                float angle = spin + line * Mathf.PI / 4f;
+                for (int ball = 0; ball < 3; ball++)
+                {
+                    int index = line * 3 + ball;
+                    GameObject orb = pair.Value[index];
+                    if (orb == null) continue;
+                    float radius = 1f + ball * .55f;
+                    orb.transform.localPosition = Vector3.up * 1.1f +
+                        new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                }
+            }
+        }
+        for (int i = waveEffects.Count - 1; i >= 0; i--)
+        {
+            WaveFx wave = waveEffects[i];
+            if (wave.transform == null) { waveEffects.RemoveAt(i); continue; }
+            wave.elapsed += Time.deltaTime;
+            float progress = Mathf.Clamp01(wave.elapsed / wave.duration);
+            float diameter = Mathf.Lerp(.2f, wave.radius * 2f, progress);
+            wave.transform.localScale = new Vector3(diameter, .035f, diameter);
+            if (progress >= 1f)
+            {
+                Destroy(wave.transform.gameObject);
+                waveEffects.RemoveAt(i);
+            }
+        }
         foreach (KeyValuePair<int, GameObject[]> pair in lvQBananas)
         {
             if (!gamePlayers.TryGetValue(pair.Key, out Transform owner) || owner == null || pair.Value == null) continue;
@@ -1598,7 +1811,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (keyboard == null) { UpdateStamina(false); ApplyNetworkPlayerTransforms(); AnimateWalkRigs(false); return; }
         if (keyboard.iKey.wasPressedThisFrame) SetStatsVisible(!statsVisible);
         if (keyboard.escapeKey.wasPressedThisFrame && statsVisible) SetStatsVisible(false);
-        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2))
+        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2 || IsMagicRangedCharacter(selectedCharacter)))
         {
             if (keyboard.qKey.wasPressedThisFrame) TryUseAbility(0);
             if (keyboard.eKey.wasPressedThisFrame) TryUseAbility(2);
@@ -1735,6 +1948,9 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (lobby.transformRemaining == null || lobby.transformRemaining.Length != 5) lobby.transformRemaining = new float[5];
         if (lobby.lvBananaRemaining == null || lobby.lvBananaRemaining.Length != 5) lobby.lvBananaRemaining = new float[5];
         if (lobby.lvInvisibleRemaining == null || lobby.lvInvisibleRemaining.Length != 5) lobby.lvInvisibleRemaining = new float[5];
+        if (lobby.magicOrbitRemaining == null || lobby.magicOrbitRemaining.Length != 5) lobby.magicOrbitRemaining = new float[5];
+        if (lobby.magicWaveSequence == null || lobby.magicWaveSequence.Length != 5) lobby.magicWaveSequence = new int[5];
+        if (lobby.magicExplosionSequence == null || lobby.magicExplosionSequence.Length != 5) lobby.magicExplosionSequence = new int[5];
         if (lobby.dogActive == null || lobby.dogActive.Length != 5) lobby.dogActive = new bool[5];
         if (lobby.dogRemaining == null || lobby.dogRemaining.Length != 5) lobby.dogRemaining = new float[5];
         if (lobby.dogHealth == null || lobby.dogHealth.Length != 5) lobby.dogHealth = new float[5];
@@ -1771,6 +1987,12 @@ public sealed class FetterMainMenu : MonoBehaviour
                     lobby.mana[i] = LVStats[1];
                     SyncLVInvisibility(i);
                 }
+            }
+            if (lobby.magicOrbitRemaining[i] > 0f)
+            {
+                lobby.magicOrbitRemaining[i] = Mathf.Max(0f, lobby.magicOrbitRemaining[i] - dt);
+                changed = true;
+                if (lobby.magicOrbitRemaining[i] <= 0f) RemoveMagicQOrbs(i);
             }
             if (lobby.transformRemaining[i] > 0)
             {
@@ -1864,6 +2086,26 @@ public sealed class FetterMainMenu : MonoBehaviour
                 lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - LVStats[2]);
                 lvBananaNextAttackTime[slot] = Time.time + 1f / 1.5f;
                 changed = true;
+            }
+            for (int slot = 0; slot < 5 && lobby.spiderHealth > 0f; slot++)
+            {
+                if (lobby.magicOrbitRemaining[slot] <= 0f ||
+                    !gamePlayers.TryGetValue(slot, out Transform owner) || owner == null) continue;
+                Vector3 offset = spider.root.position - owner.position;
+                offset.y = 0f;
+                float distance = offset.magnitude;
+                if (distance < .5f || distance > 2.5f) continue;
+                float targetAngle = Mathf.Atan2(offset.z, offset.x) * Mathf.Rad2Deg;
+                float spinDegrees = Time.time * 170f;
+                for (int line = 0; line < 8; line++)
+                {
+                    if (magicQLineHasHit[slot, line]) continue;
+                    float lineAngle = spinDegrees + line * 45f;
+                    if (Mathf.Abs(Mathf.DeltaAngle(lineAngle, targetAngle)) > 18f) continue;
+                    magicQLineHasHit[slot, line] = true;
+                    lobby.spiderHealth = Mathf.Max(0f, lobby.spiderHealth - 15f);
+                    changed = true;
+                }
             }
             if (lobby.spiderHealth <= 0f) BeginSpiderDeath();
         }
@@ -2184,6 +2426,11 @@ public sealed class FetterMainMenu : MonoBehaviour
         }
         else if (parts[0] == "SHIELD" && parts.Length > 1 && int.TryParse(parts[1],out int target) && target>=0 && target<5)
         { lobby.shieldRemaining[target]=5f; SyncAuraObjects(); }
+        else if (parts[0] == "MAGICMANA")
+        {
+            if (lobby.mana[item.slot] >= 5f)
+                lobby.mana[item.slot] -= 5f;
+        }
         else if (parts[0] == "LVBEAM" && parts.Length >= 4 &&
             float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lvAimX) &&
             float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lvAimY) &&
