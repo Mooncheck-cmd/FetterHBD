@@ -759,9 +759,9 @@ public sealed class FetterMainMenu : MonoBehaviour
         bool lv = selectedCharacter == 2;
         GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), lv ? lvNames[abilityIndex] : names[abilityIndex], panelTitle);
         int manaCost = lv ? LVAbilityManaCosts[abilityIndex] : AbilityManaCosts[abilityIndex];
-        float cooldown = lv ? LVAbilityCooldownDurations[abilityIndex] : AbilityCooldownDurations[abilityIndex];
+        float cooldown = lv ? LVAbilityCooldownDurations[abilityIndex] : GetAbilityCooldownDuration(abilityIndex);
         GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 38*s, tooltip.width - 26*s, 24*s),
-            "Мана: " + AbilityManaCosts[abilityIndex] + "   ·   Перезарядка: " + GetAbilityCooldownDuration(abilityIndex).ToString("0.#") + " сек.", small);
+            "Мана: " + manaCost + "   ·   Перезарядка: " + cooldown.ToString("0.#") + " сек.", small);
 
         GUIStyle descriptionStyle = new GUIStyle(small)
         {
@@ -2002,13 +2002,12 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void TryUseAbility(int skill)
     {
-        if (selectedCharacter != 0 || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f || currentMana < AbilityManaCosts[skill]) return;
-        abilityCooldowns[skill] = GetAbilityCooldownDuration(skill);
-        if (isHost) HandleAbilityCommand(mySlot, skill);
         if ((selectedCharacter != 0 && selectedCharacter != 2) || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f) return;
         int cost = AbilityManaCost(selectedCharacter, skill);
         if (currentMana < cost) return;
-        abilityCooldowns[skill] = AbilityCooldownDuration(selectedCharacter, skill);
+        abilityCooldowns[skill] = selectedCharacter == 0
+            ? GetAbilityCooldownDuration(skill)
+            : AbilityCooldownDuration(selectedCharacter, skill);
         Vector3 aim = selectedCharacter == 2 ? GetCursorAimDirection(localPlayer != null ? localPlayer.position : Vector3.zero) : Vector3.forward;
         if (isHost) HandleAbilityCommand(mySlot, skill, aim);
         else
@@ -3007,27 +3006,8 @@ public sealed class FetterMainMenu : MonoBehaviour
             if (keyboard.rKey.wasPressedThisFrame) TryUseAbility(3);
         }
         Mouse abilityMouse = Mouse.current;
-        if (!statsVisible && selectedCharacter == 0 && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame) TryUseAbility(1);
-        if (!statsVisible && selectedCharacter == 2 && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame)
-        {
-            Vector3 beamAim = GetCursorAimDirection(localPlayer != null ? localPlayer.position : Vector3.zero);
-            if (isHost)
-            {
-                if (mySlot >= 0 && lobby.mana[mySlot] >= 1f)
-                {
-                    lobby.mana[mySlot] -= 1f;
-                    currentMana = lobby.mana[mySlot];
-                    TryLVBeam(mySlot, beamAim);
-                    BroadcastState();
-                }
-            }
-            else if (currentMana >= 1f)
-            {
-                currentMana -= 1f;
-                TryLVBeam(mySlot, beamAim);
-                SendToHost("LVBEAM|" + beamAim.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + beamAim.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + beamAim.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            }
-        }
+        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2) && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame)
+            TryUseAbility(1);
         if (targetSelectionMode)
         {
             if (keyboard.digit0Key.wasPressedThisFrame || keyboard.numpad0Key.wasPressedThisFrame) SelectShieldTarget(0);
