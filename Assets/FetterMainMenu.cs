@@ -20,6 +20,24 @@ public sealed class FetterMainMenu : MonoBehaviour
         public bool started;
         public bool gameplayStarted;
         public int novelLine;
+        public bool victoryNovel;
+        public int questStage;
+        public int questSpiderKills;
+        public int questGoblinKills;
+        public bool questSlimeKilled;
+        public bool cultistArenaStarted;
+        public bool cultistDefeated;
+        public float cultistHealth = 100000f;
+        public float cultistX;
+        public float cultistZ;
+        public float cultistYaw;
+        public int cultistAttackIndex;
+        public float cultistAttackCooldown;
+        public float cultistWarningRemaining;
+        public float cultistStrikeRemaining;
+        public bool[] cultistTargetedPlayers = new bool[5];
+        public float[] cultistTargetX = new float[5];
+        public float[] cultistTargetZ = new float[5];
         public float[] posX = new float[5];
         public float[] posZ = new float[5];
         public float[] yaw = new float[5];
@@ -32,6 +50,12 @@ public sealed class FetterMainMenu : MonoBehaviour
         public float[] shieldRemaining = new float[5];
         public float[] revealRemaining = new float[5];
         public float[] transformRemaining = new float[5];
+        public float[] fetterInvulnerableRemaining = new float[5];
+        public int[] fetterPermanentAttack = new int[5];
+        public int[] fetterPermanentCooldown = new int[5];
+        public int[] fetterPermanentResistance = new int[5];
+        public int[] fetterConversionBonus = new int[5];
+        public bool[] fetterHealthConverted = new bool[5];
         public float[] lvBananaRemaining = new float[5];
         public float[] lvInvisibleRemaining = new float[5];
         public bool[] dogActive = new bool[5];
@@ -226,11 +250,28 @@ public sealed class FetterMainMenu : MonoBehaviour
     private Transform menuSceneryRoot;
     private Transform gameplayMapRoot;
     private Transform merchantTransform;
+    private Transform cultistTransform;
+    private TextMesh cultistQuestText;
+    private bool cultistArenaBuilt;
+    private bool cultistArenaWasStarted;
+    private bool cultistBossLookAdded;
+    private readonly GameObject[] cultistWarningRings = new GameObject[5];
+    private readonly GameObject[] cultistTentacles = new GameObject[5];
     private readonly Dictionary<int, Transform> gamePlayers = new Dictionary<int, Transform>();
     private readonly Dictionary<int, WalkRig> walkRigs = new Dictionary<int, WalkRig>();
     private readonly float[] baseStats = { 100, 100, 100, 100, 100, 100, 100 };
     private static readonly float[] GitanialStats = { 100, 110, 10, 50, 10, 0, 100 };
     private static readonly float[] LVStats = { 100, 110, 25, 50, 10, 0, 100 };
+    private static readonly float[] FetterStats = { 100, 60, 20, 30, 5, 5, 120 };
+    private static readonly int[] FetterAbilityManaCosts = { 25, 15, 20, 100 };
+    private static readonly float[] FetterAbilityCooldowns = { 3f, 45f, 30f, 120f };
+    private static readonly string[] FetterAbilityDescriptions = {
+        "Длинный рывок вперёд. Противники на пути получают урон, равный урону твоей атаки.",
+        "Случайная карта навсегда даёт +7 к урону, либо +7 к скорости перезарядки способностей и +7 к сопротивлению урону.",
+        "Переключает обмен здоровья и урона: здоровье опускается до 25%, каждая потерянная единица даёт +20 урона. Повторно: урон опускается до 25%, каждая потерянная единица даёт +20 здоровья. Усиление постоянно.",
+        "Надеваешь крест и не можешь умереть 5 секунд."
+    };
+    private AudioClip fetterDashClip;
     private readonly float[] itemStatModifiers = new float[7];
     private readonly float[] abilityStatModifiers = new float[7];
     private float started;
@@ -239,7 +280,26 @@ public sealed class FetterMainMenu : MonoBehaviour
     private static readonly Vector3 SpiderSpawnerCenter = new Vector3(-55f,0f,38f);
     private static readonly Vector3 GoblinSpawnerCenter = new Vector3(55f,0f,38f);
     private static readonly Vector3 SlimeSpawnerCenter = new Vector3(0f,0f,70f);
-    private static readonly string[] NovelLines = { "Всем привет", "я играю", "в майнкрафт" };
+    private static readonly string[] NovelLines =
+    {
+        "Это приключение начинается в лесу",
+        "Где наши герои будут Гриндить",
+        "Надеюсь они не забудут",
+        "Что на кнопку I — открытие инвентаря",
+        "Открытие торговца на C",
+        "А деньги у всех общие"
+    };
+    private static readonly string[] VictoryNovelLines =
+    {
+        "После жесточайшего гриндсизона",
+        "Они смогли одержать победу как команда",
+        "А Артура мы хотим отдельно поздравить с его днём рождения",
+        "19 лет — не совсем приятная цифра",
+        "Для молодого киберспортсмена",
+        "Но дорога прокладывается к идущему",
+        "И тебе, Артурчик, желаем добра",
+        "И хорошей перспективы в жизни <3"
+    };
     private static readonly int[] AbilityManaCosts = { 50, 15, 20, 100 };
     private static readonly float[] AbilityCooldownDurations = { 60f, 15f, 30f, 120f };
 
@@ -296,6 +356,7 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void Start()
     {
+        fetterDashClip=Resources.Load<AudioClip>("FetterDash");
         CleanupOldCharacterPreviews();
         started = Time.time;
         nickname = PlayerPrefs.GetString("FetterHBD.Nickname", "");
@@ -589,6 +650,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             DrawSlimeGoldPopup(s);
             DrawWaveRewardPopups(s);
             DrawMerchantPrompt(s);
+            DrawCultistPrompt(s);
             if (shopOpen) DrawShop(s);
             if (inventoryPlacementOpen) DrawInventoryPlacement(s);
             if (consoleOpen) DrawDeveloperConsole(s);
@@ -634,24 +696,55 @@ public sealed class FetterMainMenu : MonoBehaviour
         float w = Screen.width, h = Screen.height;
         Rect panel = new Rect(w * .055f, h * .70f, w * .89f, h * .25f);
         GUI.DrawTexture(panel, statsPanelTexture);
-        string line = NovelLines[Mathf.Clamp(lobby.novelLine, 0, NovelLines.Length - 1)];
+        string[] lines = lobby.victoryNovel ? VictoryNovelLines : NovelLines;
+        string line = lines[Mathf.Clamp(lobby.novelLine, 0, lines.Length - 1)];
         int visible = Mathf.Clamp(Mathf.FloorToInt((Time.time - dialogueStartedAt) * 32f), 0, line.Length);
         GUIStyle dialogue = new GUIStyle(small) { fontSize = Mathf.RoundToInt(28 * s), alignment = TextAnchor.MiddleLeft, wordWrap = true };
         GUI.Label(new Rect(panel.x + 34*s, panel.y + 22*s, panel.width - 68*s, panel.height - 70*s), line.Substring(0, visible), dialogue);
+        if (lobby.victoryNovel) DrawVictoryRoster(s);
         if (isHost && GUI.Button(new Rect(panel.xMax - 220*s, panel.yMax - 64*s, 180*s, 46*s), "Далее", button))
         {
             if (visible < line.Length) dialogueStartedAt = Time.time - line.Length / 32f;
-            else if (lobby.novelLine + 1 < NovelLines.Length)
+            else if (lobby.novelLine + 1 < lines.Length)
             {
                 lobby.novelLine++; dialogueStartedAt = Time.time; BroadcastState();
             }
             else
             {
-                lobby.gameplayStarted = true; BeginTransition(); BroadcastState(); EnterGameplay();
+                lobby.gameplayStarted = true;
+                lobby.victoryNovel = false;
+                BeginTransition(); BroadcastState(); EnterGameplay();
             }
         }
         else if (!isHost)
             GUI.Label(new Rect(panel.x + 34*s, panel.yMax - 58*s, panel.width - 68*s, 36*s), "Хост перелистывает сцену", small);
+    }
+
+    private void DrawVictoryRoster(float s)
+    {
+        float left=Screen.width*.045f, top=Screen.height*.09f;
+        float cardW=Screen.width*.91f/5f, cardH=Screen.height*.37f;
+        for(int slot=0;slot<5;slot++)
+        {
+            if(string.IsNullOrEmpty(lobby.names[slot]))continue;
+            Rect card=new Rect(left+slot*cardW,top,cardW-8*s,cardH);
+            GUI.color=new Color(.01f,.025f,.02f,.78f);GUI.DrawTexture(card,Texture2D.whiteTexture);GUI.color=Color.white;
+            string character=string.IsNullOrEmpty(lobby.characters[slot])?"Персонаж":lobby.characters[slot];
+            GUI.Label(new Rect(card.x+6*s,card.y+6*s,card.width-12*s,28*s),lobby.names[slot]+" · "+character,small);
+            string build="Билд:";
+            for(int itemSlot=0;itemSlot<6;itemSlot++)
+            {
+                int item=GetInventoryItem(slot,itemSlot);
+                if(item>=0&&item<ShopItemNames.Length)build+="\n"+ShopItemNames[item]+(IsInventoryItemUpgraded(slot,itemSlot)?" ★":"");
+            }
+            GUIStyle buildStyle=new GUIStyle(small){alignment=TextAnchor.UpperLeft,wordWrap=true,fontSize=Mathf.Max(10,Mathf.RoundToInt(12*s))};
+            GUI.Label(new Rect(card.x+7*s,card.y+38*s,card.width-14*s,card.height-44*s),build,buildStyle);
+            if(Camera.main!=null&&gamePlayers.TryGetValue(slot,out Transform player)&&player!=null)
+            {
+                Vector3 screen=Camera.main.WorldToScreenPoint(player.position+Vector3.up*2.7f);
+                if(screen.z>0)GUI.Label(new Rect(screen.x-80*s,Screen.height-screen.y-22*s,160*s,30*s),lobby.names[slot],small);
+            }
+        }
     }
 
     private void DrawGameplay(float s)
@@ -684,6 +777,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             DrawSpiderHealthBar(s);
             DrawGoblinHealthBar(s);
             DrawSlimeHealthBar(s);
+            DrawCultistBossHealthBar(s);
             DrawWaveEnemyHealthBars(s);
             GUI.Label(new Rect(Screen.width - 210*s, 14*s, 190*s, 34*s), "I  ·  характеристики", small);
             return;
@@ -706,12 +800,12 @@ public sealed class FetterMainMenu : MonoBehaviour
         for (int i = 0; i < 4; i++)
         {
             Rect slot = new Rect(centerX + i*(abilityW+abilityGap), panel.y + 100*s, abilityW, 64*s);
-            if ((selectedCharacter == 0 || selectedCharacter == 2) && slot.Contains(inventoryAbilityMouse)) hoveredInventoryAbility = i;
+            if ((selectedCharacter == 0 || selectedCharacter == 2 || selectedCharacter == 3) && slot.Contains(inventoryAbilityMouse)) hoveredInventoryAbility = i;
             GUI.DrawTexture(slot, buttonTexture);
-            if (selectedCharacter == 0 || selectedCharacter == 2)
+            if (selectedCharacter == 0 || selectedCharacter == 2 || selectedCharacter == 3)
             {
                 GUI.DrawTexture(new Rect(slot.x+slot.width*.2f,slot.y+4*s,slot.width*.6f,slot.height-8*s),abilityIcons[i],ScaleMode.ScaleToFit,true);
-                int manaCost = selectedCharacter == 2 ? LVAbilityManaCosts[i] : AbilityManaCosts[i];
+                int manaCost = AbilityManaCost(selectedCharacter,i);
                 GUI.Label(new Rect(slot.xMax-34*s,slot.y,32*s,22*s),manaCost.ToString(),small);
             }
             else GUI.Label(slot, new[] { "Q", "ПКМ", "E", "R" }[i], small);
@@ -748,6 +842,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         string[] names = { "Q · Призыв собаки", "ПКМ · Боевой клич", "E · Защитный щит", "R · Облик собаки" };
         string[] lvNames = { "Q · Банановая крутилка", "ПКМ · Луч банана", "E · Барьер LV", "R · Исчезновение" };
+        string[] fetterNames = { "Q · Рывок", "ПКМ · Карта", "E · Обмен здоровья и урона", "R · Крест" };
         Rect tooltip = new Rect(mousePosition.x + 18*s, mousePosition.y + 18*s, 370*s, 230*s);
         if (tooltip.xMax > Screen.width - 8*s) tooltip.x = mousePosition.x - tooltip.width - 14*s;
         if (tooltip.yMax > Screen.height - 8*s) tooltip.y = Screen.height - tooltip.height - 8*s;
@@ -757,9 +852,10 @@ public sealed class FetterMainMenu : MonoBehaviour
         GUI.DrawTexture(tooltip, Texture2D.whiteTexture);
         GUI.color = Color.white;
         bool lv = selectedCharacter == 2;
-        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), lv ? lvNames[abilityIndex] : names[abilityIndex], panelTitle);
-        int manaCost = lv ? LVAbilityManaCosts[abilityIndex] : AbilityManaCosts[abilityIndex];
-        float cooldown = lv ? LVAbilityCooldownDurations[abilityIndex] : GetAbilityCooldownDuration(abilityIndex);
+        bool fetter=selectedCharacter==3;
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 9*s, tooltip.width - 26*s, 27*s), fetter?fetterNames[abilityIndex]:lv ? lvNames[abilityIndex] : names[abilityIndex], panelTitle);
+        int manaCost = AbilityManaCost(selectedCharacter,abilityIndex);
+        float cooldown = selectedCharacter==0||fetter?GetAbilityCooldownDuration(abilityIndex):AbilityCooldownDuration(selectedCharacter,abilityIndex);
         GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 38*s, tooltip.width - 26*s, 24*s),
             "Мана: " + manaCost + "   ·   Перезарядка: " + cooldown.ToString("0.#") + " сек.", small);
 
@@ -769,7 +865,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             alignment = TextAnchor.UpperLeft,
             wordWrap = true
         };
-        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 66*s, tooltip.width - 26*s, tooltip.height - 76*s), lv ? LVAbilityDescriptions[abilityIndex] : AbilityDescriptions[abilityIndex], descriptionStyle);
+        GUI.Label(new Rect(tooltip.x + 13*s, tooltip.y + 66*s, tooltip.width - 26*s, tooltip.height - 76*s), fetter?FetterAbilityDescriptions[abilityIndex]:lv ? LVAbilityDescriptions[abilityIndex] : AbilityDescriptions[abilityIndex], descriptionStyle);
     }
 
     private bool IsNearMerchant()
@@ -792,6 +888,21 @@ public sealed class FetterMainMenu : MonoBehaviour
         GUI.DrawTexture(new Rect(Screen.width*.5f-112*s,Screen.height*.72f,224*s,38*s),Texture2D.whiteTexture);
         GUI.color=Color.white;
         GUI.Label(new Rect(Screen.width*.5f-108*s,Screen.height*.72f,216*s,38*s),"C  ·  Магазин",small);
+    }
+
+    private void DrawCultistPrompt(float s)
+    {
+        if(!IsNearCultist()||shopOpen)return;
+        string prompt=lobby.questStage>=3&&!lobby.cultistArenaStarted?"C  ·  Поговорить с культистом":"Выполняйте задание культиста";
+        GUI.color=new Color(.025f,.055f,.04f,.88f);
+        GUI.DrawTexture(new Rect(Screen.width*.5f-180*s,Screen.height*.77f,360*s,42*s),Texture2D.whiteTexture);
+        GUI.color=Color.white;GUI.Label(new Rect(Screen.width*.5f-176*s,Screen.height*.77f,352*s,42*s),prompt,small);
+    }
+
+    private void InteractWithCultist()
+    {
+        if(lobby.questStage<3||lobby.cultistArenaStarted||lobby.cultistDefeated||!IsNearCultist())return;
+        if(isHost)BeginCultistArena(mySlot);else SendToHost("CULTIST");
     }
 
     private void DrawShop(float s)
@@ -1044,6 +1155,15 @@ public sealed class FetterMainMenu : MonoBehaviour
         {
             lobby.sharedGold+=1000;
             SetConsoleNotice(slot,"Казна получила 1000 золота");
+            BroadcastState();
+            return;
+        }
+        if(command=="completegrind")
+        {
+            lobby.questSpiderKills=15;lobby.questGoblinKills=20;lobby.questSlimeKilled=true;lobby.questStage=3;
+            UpdateCultistQuestText();
+            BeginCultistArena(slot);
+            SetConsoleNotice(slot,"Задания завершены — начинается бой с культистом");
             BroadcastState();
             return;
         }
@@ -1549,6 +1669,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             lobby.spiderRewardX = spider.root.position.x;
             lobby.spiderRewardY = spider.root.position.y;
             lobby.spiderRewardZ = spider.root.position.z;
+            RecordQuestMobKill(false);
         }
         spider.dying = true;
         spider.deathStartedAt = Time.time;
@@ -1566,6 +1687,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             lobby.goblinRewardX=goblin.root.position.x;
             lobby.goblinRewardY=goblin.root.position.y;
             lobby.goblinRewardZ=goblin.root.position.z;
+            RecordQuestMobKill(true);
         }
         goblin.dying=true;
         goblin.deathStartedAt=Time.time;
@@ -1588,9 +1710,22 @@ public sealed class FetterMainMenu : MonoBehaviour
             lobby.slimeRewardX=slime.root.position.x;
             lobby.slimeRewardY=slime.root.position.y;
             lobby.slimeRewardZ=slime.root.position.z;
+            if(lobby.questStage==2){lobby.questSlimeKilled=true;lobby.questStage=3;}
         }
         slime.dying=true;
         slime.deathStartedAt=Time.time;
+        UpdateCultistQuestText();
+    }
+
+    private void BeginCultistDeath()
+    {
+        if(!isHost||lobby.cultistDefeated)return;
+        lobby.cultistHealth=0f;lobby.cultistDefeated=true;
+        lobby.victoryNovel=true;lobby.novelLine=0;lobby.gameplayStarted=false;lobby.started=true;
+        dialogueStartedAt=Time.time;BeginTransition();page=Page.Novel;
+        for(int i=0;i<5;i++){lobby.cultistTargetedPlayers[i]=false;}
+        UpdateCultistQuestText();UpdateCultistAttackVisuals();
+        BroadcastState();
     }
 
     private bool SpiderHasNearbyTarget()
@@ -1635,6 +1770,29 @@ public sealed class FetterMainMenu : MonoBehaviour
     private void TryHitSlime(int slot,Vector3 direction)
     {
         TryHitEnemy(slot,direction,false,true);
+    }
+
+    private void TryHitCultist(int slot,Vector3 direction)
+    {
+        if(!lobby.cultistArenaStarted||lobby.cultistDefeated||lobby.cultistHealth<=0f||cultistTransform==null||!gamePlayers.TryGetValue(slot,out Transform actor)||actor==null)return;
+        int character=Array.IndexOf(CharacterNames,lobby.characters[slot]);
+        bool ranged=character==0||character==2||character==4;
+        if(character==0&&lobby.transformRemaining[slot]>0f)ranged=false;
+        Vector3 delta=cultistTransform.position+Vector3.up*1.35f-(actor.position+Vector3.up*1.35f);
+        bool hit;
+        if(ranged)
+        {
+            Vector3 aim=direction.normalized;float along=Vector3.Dot(delta,aim);Vector3 nearest=aim*along;
+            hit=along>0f&&along<(character==2?154f:22f)&&(delta-nearest).sqrMagnitude<(character==2?8.75f:1.25f)*(character==2?8.75f:1.25f);
+        }
+        else
+        {
+            Vector3 flatDelta=new Vector3(delta.x,0f,delta.z),flatDirection=new Vector3(direction.x,0f,direction.z).normalized;
+            hit=flatDelta.magnitude<2.8f&&Vector3.Dot(flatDelta.normalized,flatDirection)>.05f;
+        }
+        if(!hit)return;
+        lobby.cultistHealth=Mathf.Max(0f,lobby.cultistHealth-GetSlotEffectiveStat(slot,2));
+        if(lobby.cultistHealth<=0f)BeginCultistDeath();
     }
 
     private void TryHitEnemy(int slot,Vector3 direction,bool isGoblin)
@@ -1728,6 +1886,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         unit.rewardRemaining=2.2f;
         unit.rewardY=-.5f;
         lobby.sharedGold+=unit.reward;
+        RecordQuestMobKill(goblinGroup);
     }
 
     private void TriggerBasicAttack()
@@ -1761,6 +1920,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         PlayAttackVisual(slot,direction);
         if (isHost)
         {
+            TryHitCultist(slot,direction);
             TryHitSpider(slot,direction);TryHitGoblin(slot,direction);TryHitSlime(slot,direction);
             TryHitWaveEnemies(slot,direction,false);TryHitWaveEnemies(slot,direction,true);
         }
@@ -1839,12 +1999,10 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         string[] keys = { "Q", "ПКМ", "E", "R" };
 
-        int[] costs = selectedCharacter == 2
-            ? LVAbilityManaCosts
-            : AbilityManaCosts;
+        int[] costs = selectedCharacter == 2 ? LVAbilityManaCosts : selectedCharacter == 3 ? FetterAbilityManaCosts : AbilityManaCosts;
         float[] durations = selectedCharacter == 2
             ? LVAbilityCooldownDurations
-            : new[] { GetAbilityCooldownDuration(0), GetAbilityCooldownDuration(1), GetAbilityCooldownDuration(2), GetAbilityCooldownDuration(3) };
+            : selectedCharacter == 3 ? FetterAbilityCooldowns : new[] { GetAbilityCooldownDuration(0), GetAbilityCooldownDuration(1), GetAbilityCooldownDuration(2), GetAbilityCooldownDuration(3) };
 
         float size = 66*s, gap = 13*s, total = size*4 + gap*3;
         float x = (Screen.width-total)*.5f, y = Screen.height-size-30*s;
@@ -1870,7 +2028,7 @@ public sealed class FetterMainMenu : MonoBehaviour
                 if (cooldown > 0) GUI.Label(slot,Mathf.CeilToInt(cooldown).ToString(),panelTitle);
                 else if (!enoughMana) GUI.Label(slot,"Мало маны",small);
             }
-            else if (selectedCharacter == 2)
+            else if (selectedCharacter == 2 || selectedCharacter == 3)
             {
                 float cooldown = abilityCooldowns[i];
                 bool enoughMana = currentMana >= costs[i];
@@ -1888,17 +2046,20 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (statIndex < 0 || statIndex >= 7) return 0f;
         if (characterIndex == 0) return GitanialStats[statIndex];
         if (characterIndex == 2) return LVStats[statIndex];
+        if (characterIndex == 3) return FetterStats[statIndex];
         return 100f;
     }
 
     private static int AbilityManaCost(int characterIndex, int skill)
     {
+        if (characterIndex == 3) return skill >= 0 && skill < FetterAbilityManaCosts.Length ? FetterAbilityManaCosts[skill] : 0;
         if (characterIndex == 2) return skill >= 0 && skill < LVAbilityManaCosts.Length ? LVAbilityManaCosts[skill] : 0;
         return skill >= 0 && skill < AbilityManaCosts.Length ? AbilityManaCosts[skill] : 0;
     }
 
     private static float AbilityCooldownDuration(int characterIndex, int skill)
     {
+        if (characterIndex == 3) return skill >= 0 && skill < FetterAbilityCooldowns.Length ? FetterAbilityCooldowns[skill] : 0f;
         if (characterIndex == 2) return skill >= 0 && skill < LVAbilityCooldownDurations.Length ? LVAbilityCooldownDurations[skill] : 0f;
         return skill >= 0 && skill < AbilityCooldownDurations.Length ? AbilityCooldownDurations[skill] : 0f;
     }
@@ -1908,6 +2069,8 @@ public sealed class FetterMainMenu : MonoBehaviour
         int characterIndex = slot >= 0 && slot < 5 && lobby.characters != null
             ? Array.IndexOf(CharacterNames, lobby.characters[slot]) : selectedCharacter;
         float value=CharacterBaseStat(characterIndex < 0 ? 0 : characterIndex, statIndex) + GetOwnedItemStatBonus(slot, statIndex);
+        if(slot>=0&&slot<5&&characterIndex==3&&lobby.fetterPermanentAttack!=null)
+        { if(statIndex==2)value+=lobby.fetterPermanentAttack[slot]; if(statIndex==4)value+=lobby.fetterPermanentResistance[slot]; }
         return statIndex==0?Mathf.Max(1f,value):value;
     }
 
@@ -1936,7 +2099,8 @@ public sealed class FetterMainMenu : MonoBehaviour
         float reduction=0f;
         if(mySlot>=0&&mySlot<5)
             for(int i=0;i<6;i++){int item=GetInventoryItem(mySlot,i);if(item>=0&&item<ShopItemNames.Length)reduction+=ShopItemCooldownReduction[item]*(IsInventoryItemUpgraded(mySlot,i)?5f:1f);}
-        return Mathf.Max(.5f,AbilityCooldownDurations[Mathf.Clamp(skill,0,AbilityCooldownDurations.Length-1)]-reduction);
+        if(mySlot>=0&&selectedCharacter==3&&lobby.fetterPermanentCooldown!=null)reduction+=lobby.fetterPermanentCooldown[mySlot];
+        return Mathf.Max(.5f,AbilityCooldownDuration(selectedCharacter,skill)-reduction);
     }
 
     private static string FormatSigned(float value) => (value>=0f?"+":"")+value.ToString("0.#");
@@ -2002,10 +2166,10 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void TryUseAbility(int skill)
     {
-        if ((selectedCharacter != 0 && selectedCharacter != 2) || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f) return;
+        if ((selectedCharacter != 0 && selectedCharacter != 2 && selectedCharacter != 3) || skill < 0 || skill > 3 || abilityCooldowns[skill] > 0f) return;
         int cost = AbilityManaCost(selectedCharacter, skill);
         if (currentMana < cost) return;
-        abilityCooldowns[skill] = selectedCharacter == 0
+        abilityCooldowns[skill] = selectedCharacter == 0 || selectedCharacter == 3
             ? GetAbilityCooldownDuration(skill)
             : AbilityCooldownDuration(selectedCharacter, skill);
         Vector3 aim = selectedCharacter == 2 ? GetCursorAimDirection(localPlayer != null ? localPlayer.position : Vector3.zero) : Vector3.forward;
@@ -2013,7 +2177,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         else
         {
             currentMana -= cost;
-            if (skill != 1) ApplyAbilityEffect(mySlot, skill, aim);
+            if (skill != 1 || selectedCharacter != 3) ApplyAbilityEffect(mySlot, skill, aim);
             SendToHost(selectedCharacter == 2
                 ? "ABILITY|" + skill + "|" + aim.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + aim.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + aim.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
                 : "ABILITY|" + skill);
@@ -2029,7 +2193,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     {
         if (slot < 0 || slot >= 5 || skill < 0 || skill > 3) return;
         int character = Array.IndexOf(CharacterNames, lobby.characters[slot]);
-        if (character != 0 && character != 2) return;
+        if (character != 0 && character != 2 && character != 3) return;
         int cost = AbilityManaCost(character, skill);
         if (lobby.mana[slot] < cost) return;
         lobby.mana[slot] -= cost;
@@ -2073,6 +2237,41 @@ public sealed class FetterMainMenu : MonoBehaviour
             }
             return;
         }
+        if(character==3)
+        {
+            switch(skill)
+            {
+                case 0: FetterDash(slot,aim); break;
+                case 1:
+                    int card=UnityEngine.Random.Range(0,2);
+                    if(card==0)lobby.fetterPermanentAttack[slot]+=7;
+                    else {lobby.fetterPermanentCooldown[slot]+=7;lobby.fetterPermanentResistance[slot]+=7;}
+                    break;
+                case 2:
+                    float hpMax=SlotBaseStat(slot,0),attack=SlotBaseStat(slot,2);
+                    float oldHp=lobby.health[slot];
+                    if(!lobby.fetterHealthConverted[slot])
+                    {
+                        float converted=Mathf.Max(0f,oldHp-hpMax*.25f);
+                        lobby.health[slot]=Mathf.Max(1f,hpMax*.25f);
+                        lobby.fetterConversionBonus[slot]=Mathf.RoundToInt(converted*20f);
+                        lobby.fetterPermanentAttack[slot]+=lobby.fetterConversionBonus[slot];
+                    }
+                    else
+                    {
+                        float targetAttack=attack*.25f;
+                        float attackWithoutConversion=attack-lobby.fetterConversionBonus[slot];
+                        float removed=Mathf.Max(0f,attack-targetAttack);
+                        lobby.fetterPermanentAttack[slot]=Mathf.RoundToInt(Mathf.Max(0f,targetAttack-attackWithoutConversion));
+                        lobby.health[slot]=Mathf.Min(hpMax,lobby.health[slot]+removed*20f);
+                        lobby.fetterConversionBonus[slot]=0;
+                    }
+                    lobby.fetterHealthConverted[slot]=!lobby.fetterHealthConverted[slot];
+                    break;
+                case 3: lobby.fetterInvulnerableRemaining[slot]=5f; break;
+            }
+            return;
+        }
         switch (skill)
         {
             case 0:
@@ -2096,6 +2295,41 @@ public sealed class FetterMainMenu : MonoBehaviour
                 SyncTransformation(slot);
                 break;
         }
+    }
+
+    private void FetterDash(int slot,Vector3 aim)
+    {
+        if(!gamePlayers.TryGetValue(slot,out Transform actor)||actor==null)return;
+        Vector3 direction=new Vector3(aim.x,0f,aim.z);
+        if(direction.sqrMagnitude<.001f)direction=actor.forward;
+        direction.Normalize();
+        Vector3 start=actor.position;
+        Vector3 end=start+direction*10.4f;
+        if(isHost)
+        {
+            float damage=GetSlotEffectiveStat(slot,2);
+            foreach(KeyValuePair<int,Transform> enemy in gamePlayers)
+                if(enemy.Key!=slot&&enemy.Value!=null&&lobby.health[enemy.Key]>0f&&PointSegmentDistance(enemy.Value.position,start,end)<1.25f)DamagePlayer(enemy.Key,damage);
+            if(spider!=null&&spider.root!=null&&lobby.spiderHealth>0f&&PointSegmentDistance(spider.root.position,start,end)<1.7f){lobby.spiderHealth=Mathf.Max(0f,lobby.spiderHealth-damage);if(lobby.spiderHealth<=0f)BeginSpiderDeath();}
+            if(goblin!=null&&goblin.root!=null&&lobby.goblinHealth>0f&&PointSegmentDistance(goblin.root.position,start,end)<1.7f){lobby.goblinHealth=Mathf.Max(0f,lobby.goblinHealth-damage);if(lobby.goblinHealth<=0f)BeginGoblinDeath();}
+            if(slime!=null&&slime.root!=null&&lobby.slimeHealth>0f&&PointSegmentDistance(slime.root.position,start,end)<2.4f){lobby.slimeHealth=Mathf.Max(0f,lobby.slimeHealth-damage);if(lobby.slimeHealth<=0f)BeginSlimeDeath();}
+            if(lobby.cultistArenaStarted&&lobby.cultistHealth>0f&&PointSegmentDistance(cultistTransform.position,start,end)<2.5f){lobby.cultistHealth=Mathf.Max(0f,lobby.cultistHealth-damage);if(lobby.cultistHealth<=0f)BeginCultistDeath();}
+            DashHitUnits(slot,start,end,damage,false);DashHitUnits(slot,start,end,damage,true);
+        }
+        actor.position=end;
+        lobby.posX[slot]=actor.position.x;lobby.posZ[slot]=actor.position.z;
+        if(slot==mySlot&&fetterDashClip!=null)
+        {
+            AudioSource.PlayClipAtPoint(fetterDashClip,actor.position);
+        }
+    }
+
+    private void DashHitUnits(int slot,Vector3 start,Vector3 end,float damage,bool goblinGroup)
+    {
+        MobUnitState[] units=goblinGroup?lobby.goblinWaveUnits:lobby.spiderWaveUnits;
+        foreach(MobUnitState unit in units)
+            if(unit.active&&unit.health>0f&&PointSegmentDistance(new Vector3(unit.x,-.5f,unit.z),start,end)<1.5f)
+            {unit.health=Mathf.Max(0f,unit.health-damage);if(unit.health<=0f)KillWaveMob(unit,goblinGroup);}
     }
 
     private void EnsureLVBananas(int slot)
@@ -2339,6 +2573,8 @@ public sealed class FetterMainMenu : MonoBehaviour
         SyncGoblin();
         SyncSlime();
         SyncWaveMobs();
+        SyncCultistBoss();
+        UpdateCultistAttackVisuals();
         SyncPlayerLifeState();
         for(int i=0;i<5;i++)
         {
@@ -2375,8 +2611,9 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void UpdateCombatVisuals()
     {
-
         SyncWaveMobs();
+        SyncCultistBoss();
+        UpdateCultistAttackVisuals();
         foreach(KeyValuePair<int,GameObject> pair in companionDogs)
         {
             if(pair.Value==null||!gamePlayers.TryGetValue(pair.Key,out Transform owner))continue;
@@ -2512,6 +2749,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         AddCubePart(gameplayMapRoot,"Forest ground",new Vector3(0f,-.86f,0f),new Vector3(190f,.72f,190f),new Color(.19f,.43f,.20f));
         AddCubePart(gameplayMapRoot,"Central town clearing",new Vector3(0f,-.47f,0f),new Vector3(24f,.08f,20f),new Color(.48f,.39f,.25f));
         CreateMerchant();
+        CreateCultist();
         CreateTrail(Vector3.zero,SpiderSpawnerCenter,7f);
         CreateTrail(Vector3.zero,GoblinSpawnerCenter,7f);
         CreateTrail(Vector3.zero,SlimeSpawnerCenter,8f);
@@ -2528,7 +2766,8 @@ public sealed class FetterMainMenu : MonoBehaviour
             float x=UnityEngine.Random.Range(-88f,88f),z=UnityEngine.Random.Range(-86f,86f);
             Vector3 point=new Vector3(x,0f,z);
             if(new Vector2(x,z).magnitude<16f)continue;
-            if(PointSegmentDistance(point,Vector3.zero,SpiderSpawnerCenter)<7f||
+             if(InSpawnerSquare(point,new Vector3(0f,0f,65f),26f))continue;
+             if(PointSegmentDistance(point,Vector3.zero,SpiderSpawnerCenter)<7f||
                PointSegmentDistance(point,Vector3.zero,GoblinSpawnerCenter)<7f||
                PointSegmentDistance(point,Vector3.zero,SlimeSpawnerCenter)<8f)continue;
             if(InSpawnerSquare(point,SpiderSpawnerCenter,18f)||InSpawnerSquare(point,GoblinSpawnerCenter,18f)||InSpawnerSquare(point,SlimeSpawnerCenter,18f))continue;
@@ -2553,6 +2792,151 @@ public sealed class FetterMainMenu : MonoBehaviour
         GameObject label = new GameObject("Merchant sign text"); label.transform.SetParent(merchantTransform,false); label.transform.localPosition=new Vector3(0f,2.55f,.43f);
         TextMesh text=label.AddComponent<TextMesh>(); text.text="ТОРГОВЕЦ"; text.anchor=TextAnchor.MiddleCenter; text.alignment=TextAlignment.Center; text.fontSize=72; text.characterSize=.105f; text.color=new Color(1f,.86f,.42f);
         head.GetComponent<Collider>().enabled=false;
+    }
+
+    private void CreateCultist()
+    {
+        cultistTransform=new GameObject("Forest cultist · quest giver").transform;
+        cultistTransform.SetParent(gameplayMapRoot,false);
+        cultistTransform.position=new Vector3(0f,-.5f,-7f);
+        Color robe=new Color(.13f,.10f,.18f), trim=new Color(.65f,.13f,.16f), skin=new Color(.47f,.39f,.35f);
+        AddCubePart(cultistTransform,"Cultist robe",new Vector3(0f,1.05f,0f),new Vector3(1.05f,1.75f,.72f),robe);
+        AddCubePart(cultistTransform,"Cultist hood",new Vector3(0f,2.1f,0f),new Vector3(.82f,.68f,.78f),new Color(.07f,.055f,.10f));
+        AddCubePart(cultistTransform,"Cultist face",new Vector3(0f,1.98f,.4f),new Vector3(.4f,.42f,.11f),skin);
+        AddCubePart(cultistTransform,"Cultist eye glow L",new Vector3(-.12f,2.02f,.47f),new Vector3(.055f,.06f,.025f),new Color(1f,.08f,.025f));
+        AddCubePart(cultistTransform,"Cultist eye glow R",new Vector3(.12f,2.02f,.47f),new Vector3(.055f,.06f,.025f),new Color(1f,.08f,.025f));
+        AddCubePart(cultistTransform,"Cultist red sigil",new Vector3(0f,1.18f,.37f),new Vector3(.36f,.42f,.04f),trim);
+        GameObject label=new GameObject("Cultist quest above head");
+        label.transform.SetParent(cultistTransform,false);label.transform.localPosition=new Vector3(0f,3.55f,0f);
+        cultistQuestText=label.AddComponent<TextMesh>();cultistQuestText.anchor=TextAnchor.MiddleCenter;cultistQuestText.alignment=TextAlignment.Center;
+        cultistQuestText.fontSize=64;cultistQuestText.characterSize=.105f;cultistQuestText.color=new Color(1f,.88f,.38f);
+        UpdateCultistQuestText();
+    }
+
+    private bool IsNearCultist()
+    {
+        return cultistTransform!=null&&localPlayer!=null&&FlatDistance(cultistTransform.position,localPlayer.position)<=5.5f;
+    }
+
+    private void UpdateCultistQuestText()
+    {
+        if(cultistQuestText==null||lobby==null)return;
+        if(lobby.cultistArenaStarted&&!lobby.cultistDefeated){cultistQuestText.text="КУЛЬТИСТ · ВРАГ";return;}
+        if(lobby.cultistDefeated){cultistQuestText.text="Побеждён";return;}
+        if(lobby.questStage==0)cultistQuestText.text="Убить пауков: "+lobby.questSpiderKills+"/4\nУбить гоблинов: "+lobby.questGoblinKills+"/3\nНаграда: +500 монет";
+        else if(lobby.questStage==1)cultistQuestText.text="Убить пауков: "+lobby.questSpiderKills+"/15\nУбить гоблинов: "+lobby.questGoblinKills+"/20\nНаграда: +1500 монет";
+        else if(lobby.questStage==2)cultistQuestText.text="Убить 1 слайма\n"+"Прогресс: "+(lobby.questSlimeKilled?"1/1":"0/1");
+        else cultistQuestText.text="Нажми C, чтобы поговорить";
+    }
+
+    private void RecordQuestMobKill(bool goblinMob)
+    {
+        if(!isHost||lobby.questStage<0||lobby.questStage>1)return;
+        if(goblinMob)lobby.questGoblinKills++;else lobby.questSpiderKills++;
+        int spiderGoal=lobby.questStage==0?4:15,goblinGoal=lobby.questStage==0?3:20;
+        if(lobby.questSpiderKills>=spiderGoal&&lobby.questGoblinKills>=goblinGoal)
+        {
+            if(lobby.questStage==0)lobby.sharedGold+=500;else lobby.sharedGold+=1500;
+            lobby.questStage++;
+            lobby.questSpiderKills=0;lobby.questGoblinKills=0;
+        }
+        UpdateCultistQuestText();
+    }
+
+    private void BeginCultistArena(int requestingSlot)
+    {
+        if(!isHost||lobby.questStage<3||lobby.cultistArenaStarted||lobby.cultistDefeated)return;
+        EnsureStateArrays();
+        lobby.cultistArenaStarted=true;lobby.cultistHealth=100000f;
+        lobby.cultistX=0f;lobby.cultistZ=65f;lobby.cultistYaw=180f;
+        lobby.cultistAttackIndex=0;lobby.cultistAttackCooldown=2f;
+        lobby.slimeRespawnRemaining=0f;
+        for(int i=0;i<10;i++){lobby.spiderWaveUnits[i].active=false;lobby.goblinWaveUnits[i].active=false;}
+        int active=0;
+        for(int slot=0;slot<5;slot++)if(!string.IsNullOrEmpty(lobby.names[slot]))
+        {
+            int row=active/3,col=active%3;active++;
+            lobby.dead[slot]=false;lobby.health[slot]=Mathf.Max(1f,lobby.health[slot]);lobby.respawnRemaining[slot]=0f;
+            lobby.posX[slot]=(col-1)*3.2f;lobby.posZ[slot]=57f+row*3.1f;lobby.yaw[slot]=0f;
+        }
+        BuildCultistArena();SyncCultistBoss();ApplyNetworkPlayerTransforms();
+        UpdateCultistQuestText();BroadcastState();
+    }
+
+    private void BuildCultistArena()
+    {
+        if(cultistArenaBuilt||gameplayMapRoot==null)return;
+        cultistArenaBuilt=true;
+        Transform arena=new GameObject("Cultist arena · grey stone walls").transform;arena.SetParent(gameplayMapRoot,false);
+        const float centerZ=65f,half=25f,wallHeight=12f,wallWidth=1.5f;
+        AddCubePart(arena,"Arena floor",new Vector3(0f,-.46f,centerZ),new Vector3(50f,.12f,50f),new Color(.34f,.35f,.36f));
+        Color stone=new Color(.34f,.36f,.38f);
+        AddArenaSolid(arena,"Arena north wall",new Vector3(0f,wallHeight*.5f,centerZ+half),new Vector3(50f,wallHeight,wallWidth),stone);
+        AddArenaSolid(arena,"Arena south wall",new Vector3(0f,wallHeight*.5f,centerZ-half),new Vector3(50f,wallHeight,wallWidth),stone);
+        AddArenaSolid(arena,"Arena east wall",new Vector3(half,wallHeight*.5f,centerZ),new Vector3(wallWidth,wallHeight,50f),stone);
+        AddArenaSolid(arena,"Arena west wall",new Vector3(-half,wallHeight*.5f,centerZ),new Vector3(wallWidth,wallHeight,50f),stone);
+        Vector3[] rocks={new Vector3(-15f,-.5f,54f),new Vector3(14f,-.5f,57f),new Vector3(-13f,-.5f,75f),new Vector3(15f,-.5f,75f),new Vector3(0f,-.5f,48f),new Vector3(-5f,-.5f,82f),new Vector3(7f,-.5f,69f)};
+        for(int i=0;i<rocks.Length;i++)
+        {
+            float scale=1.7f+(i%3)*.65f;
+            Transform rock=AddArenaSolid(arena,"Arena stone",rocks[i]+Vector3.up*scale*.45f,new Vector3(scale*1.35f,scale,scale),new Color(.30f,.31f,.33f));
+            rock.rotation=Quaternion.Euler(i*7f,i*29f,i*11f);
+        }
+        if(cultistTransform!=null)cultistTransform.position=new Vector3(0f,-.5f,65f);
+        if(cultistTransform!=null&&!cultistBossLookAdded)
+        {
+            cultistBossLookAdded=true;
+            Color ember=new Color(.68f,.045f,.055f),black=new Color(.035f,.025f,.045f);
+            AddCubePart(cultistTransform,"Cultist boss mantle",new Vector3(0f,1.08f,0f),new Vector3(1.75f,1.1f,1.1f),black);
+            AddCubePart(cultistTransform,"Cultist boss sigil",new Vector3(0f,1.24f,.58f),new Vector3(.65f,.7f,.08f),ember);
+            AddCubePart(cultistTransform,"Cultist horn L",new Vector3(-.5f,2.52f,0f),new Vector3(.27f,.9f,.3f),ember).localRotation=Quaternion.Euler(0f,0f,24f);
+            AddCubePart(cultistTransform,"Cultist horn R",new Vector3(.5f,2.52f,0f),new Vector3(.27f,.9f,.3f),ember).localRotation=Quaternion.Euler(0f,0f,-24f);
+        }
+    }
+
+    private Transform AddArenaSolid(Transform parent,string name,Vector3 position,Vector3 scale,Color color)
+    {
+        Transform part=AddCubePart(parent,name,position,scale,color);
+        part.gameObject.AddComponent<BoxCollider>();
+        return part;
+    }
+
+    private void SyncCultistBoss()
+    {
+        if(!gameplayBuilt)return;
+        UpdateCultistQuestText();
+        if(lobby.cultistArenaStarted)
+        {
+            BuildCultistArena();
+            if(!cultistArenaWasStarted&&mySlot>=0&&mySlot<5&&gamePlayers.TryGetValue(mySlot,out Transform localRoot)&&localRoot!=null)
+            {
+                localRoot.position=new Vector3(lobby.posX[mySlot],-.5f,lobby.posZ[mySlot]);
+                localRoot.rotation=Quaternion.Euler(0f,lobby.yaw[mySlot],0f);
+                cultistArenaWasStarted=true;
+            }
+            if(cultistTransform!=null)
+            {
+                cultistTransform.position=new Vector3(lobby.cultistX,-.5f,lobby.cultistZ);
+                cultistTransform.rotation=Quaternion.Euler(0f,lobby.cultistYaw,0f);
+            }
+        }
+        if(cultistQuestText!=null&&Camera.main!=null)
+        {
+            Vector3 direction=Camera.main.transform.position-cultistQuestText.transform.position;
+            if(direction.sqrMagnitude>.001f)cultistQuestText.transform.rotation=Quaternion.LookRotation(direction.normalized,Vector3.up)*Quaternion.Euler(0f,180f,0f);
+        }
+        UpdateCultistQuestText();
+    }
+
+    private void DrawCultistBossHealthBar(float s)
+    {
+        if(!lobby.cultistArenaStarted||lobby.cultistDefeated||cultistTransform==null||lobby.cultistHealth<=0f)return;
+        Camera camera=Camera.main;if(camera==null)return;
+        Vector3 screen=camera.WorldToScreenPoint(cultistTransform.position+Vector3.up*3.5f);if(screen.z<=0f)return;
+        Rect bar=new Rect(screen.x-125*s,Screen.height-screen.y,250*s,16*s);
+        GUI.color=new Color(.025f,.02f,.025f,.96f);GUI.DrawTexture(bar,Texture2D.whiteTexture);
+        GUI.color=new Color(.83f,.07f,.13f);GUI.DrawTexture(new Rect(bar.x+2*s,bar.y+2*s,(bar.width-4*s)*Mathf.Clamp01(lobby.cultistHealth/100000f),bar.height-4*s),Texture2D.whiteTexture);
+        GUI.color=Color.white;GUI.Label(new Rect(bar.x,bar.y-28*s,bar.width,25*s),"КУЛЬТИСТ  ·  "+Mathf.RoundToInt(lobby.cultistHealth).ToString("N0")+" / 100 000",small);
     }
 
     private bool InSpawnerSquare(Vector3 point,Vector3 center,float halfSize)
@@ -2670,6 +3054,12 @@ public sealed class FetterMainMenu : MonoBehaviour
 
     private void TickSpawnerWaves(float dt,ref bool changed)
     {
+        if(lobby.cultistArenaStarted&&!lobby.cultistDefeated)
+        {
+            TickWaveMobDeaths(lobby.spiderWaveUnits,dt,ref changed);
+            TickWaveMobDeaths(lobby.goblinWaveUnits,dt,ref changed);
+            return;
+        }
         lobby.spiderWaveTimer-=dt;
         lobby.goblinWaveTimer-=dt;
         if(lobby.spiderWaveTimer<=0f)
@@ -2854,7 +3244,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         }
         cameraYaw = localPlayer != null ? localPlayer.eulerAngles.y : 0f;
         if (mySlot >= 0 && mySlot < 5) currentMana = lobby.mana[mySlot];
-        cameraPitch = 60f;
+        cameraPitch = 15f;
         SetStatsVisible(false);
         if (isHost) BroadcastState();
     }
@@ -2990,6 +3380,11 @@ public sealed class FetterMainMenu : MonoBehaviour
             SetShopOpen(true);
             return;
         }
+        if(keyboard!=null&&keyboard.cKey.wasPressedThisFrame&&lobby.questStage>=3&&IsNearCultist())
+        {
+            InteractWithCultist();
+            return;
+        }
         if (!isHost)
         {
             currentHealth = Mathf.Clamp(currentHealth + Time.deltaTime,1f,Mathf.Max(1f,GetEffectiveStat(0)));
@@ -2999,14 +3394,14 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (keyboard == null) { UpdateStamina(false); ApplyNetworkPlayerTransforms(); AnimateWalkRigs(false); return; }
         if (keyboard.iKey.wasPressedThisFrame) SetStatsVisible(!statsVisible);
         if (keyboard.escapeKey.wasPressedThisFrame && statsVisible) SetStatsVisible(false);
-        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2))
+        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2 || selectedCharacter == 3))
         {
             if (keyboard.qKey.wasPressedThisFrame) TryUseAbility(0);
             if (keyboard.eKey.wasPressedThisFrame) TryUseAbility(2);
             if (keyboard.rKey.wasPressedThisFrame) TryUseAbility(3);
         }
         Mouse abilityMouse = Mouse.current;
-        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2) && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame)
+        if (!statsVisible && (selectedCharacter == 0 || selectedCharacter == 2 || selectedCharacter == 3) && abilityMouse != null && abilityMouse.rightButton.wasPressedThisFrame)
             TryUseAbility(1);
         if (targetSelectionMode)
         {
@@ -3023,6 +3418,12 @@ public sealed class FetterMainMenu : MonoBehaviour
         }
 
         Mouse mouse = Mouse.current;
+        if(mouse!=null)
+        {
+            Vector2 look=mouse.delta.ReadValue();
+            cameraYaw+=look.x*.12f;
+            cameraPitch=Mathf.Clamp(cameraPitch-look.y*.10f,8f,55f);
+        }
         if (mouse != null && mouse.leftButton.wasPressedThisFrame) TriggerBasicAttack();
         if (localPlayer == null) return;
 
@@ -3042,6 +3443,13 @@ public sealed class FetterMainMenu : MonoBehaviour
             movement.Normalize();
             float speed = Mathf.Max(.1f, GetEffectiveStat(6) / 100f * (sprinting ? 7f : 4f));
             localPlayer.position += movement * speed * Time.deltaTime;
+            if(lobby.cultistArenaStarted)
+            {
+                Vector3 arenaPosition=localPlayer.position;
+                arenaPosition.x=Mathf.Clamp(arenaPosition.x,-23.9f,23.9f);
+                arenaPosition.z=Mathf.Clamp(arenaPosition.z,41.1f,88.9f);
+                localPlayer.position=arenaPosition;
+            }
             Quaternion desiredRotation = Quaternion.LookRotation(movement, Vector3.up);
             localPlayer.rotation = Quaternion.Slerp(localPlayer.rotation, desiredRotation, 1f - Mathf.Exp(-8f * Time.deltaTime));
         }
@@ -3138,6 +3546,14 @@ public sealed class FetterMainMenu : MonoBehaviour
         if (lobby.slimeTargetZ == null || lobby.slimeTargetZ.Length != 5) lobby.slimeTargetZ = new float[5];
         if(lobby.spiderWaveUnits==null||lobby.spiderWaveUnits.Length!=10)lobby.spiderWaveUnits=new MobUnitState[10];
         if(lobby.goblinWaveUnits==null||lobby.goblinWaveUnits.Length!=10)lobby.goblinWaveUnits=new MobUnitState[10];
+        if(lobby.cultistTargetedPlayers==null||lobby.cultistTargetedPlayers.Length!=5)lobby.cultistTargetedPlayers=new bool[5];
+        if(lobby.cultistTargetX==null||lobby.cultistTargetX.Length!=5)lobby.cultistTargetX=new float[5];
+        if(lobby.cultistTargetZ==null||lobby.cultistTargetZ.Length!=5)lobby.cultistTargetZ=new float[5];
+        if(lobby.fetterInvulnerableRemaining==null||lobby.fetterInvulnerableRemaining.Length!=5)lobby.fetterInvulnerableRemaining=new float[5];
+        if(lobby.fetterPermanentAttack==null||lobby.fetterPermanentAttack.Length!=5)lobby.fetterPermanentAttack=new int[5];
+        if(lobby.fetterPermanentCooldown==null||lobby.fetterPermanentCooldown.Length!=5)lobby.fetterPermanentCooldown=new int[5];
+        if(lobby.fetterPermanentResistance==null||lobby.fetterPermanentResistance.Length!=5)lobby.fetterPermanentResistance=new int[5];
+        if(lobby.fetterConversionBonus==null||lobby.fetterConversionBonus.Length!=5)lobby.fetterConversionBonus=new int[5];
         for(int i=0;i<10;i++)
         {
             if(lobby.spiderWaveUnits[i]==null)lobby.spiderWaveUnits[i]=new MobUnitState();
@@ -3153,6 +3569,7 @@ public sealed class FetterMainMenu : MonoBehaviour
         {
             if (string.IsNullOrEmpty(lobby.names[i])) continue;
             if(lobby.dead[i])continue;
+            if(lobby.fetterInvulnerableRemaining[i]>0f){lobby.fetterInvulnerableRemaining[i]=Mathf.Max(0f,lobby.fetterInvulnerableRemaining[i]-dt);changed=true;}
             if(lobby.health[i]<=0f)
             {
                 MarkPlayerDead(i);
@@ -3342,6 +3759,7 @@ public sealed class FetterMainMenu : MonoBehaviour
             if(lobby.goblinHealth<=0f)BeginGoblinDeath();
         }
         TickSlimeAttack(dt,ref changed);
+        TickCultistBoss(dt,ref changed);
         TickSlimeRespawn(dt,ref changed);
         if (lobby.teamBuffRemaining > 0)
         {
@@ -3385,6 +3803,7 @@ public sealed class FetterMainMenu : MonoBehaviour
     private void DamagePlayer(int slot,float damage)
     {
         if(slot<0||slot>=5||lobby.dead[slot]||damage<=0f)return;
+        if(lobby.fetterInvulnerableRemaining!=null&&lobby.fetterInvulnerableRemaining.Length==5&&lobby.fetterInvulnerableRemaining[slot]>0f)return;
         float remaining=lobby.health[slot]-damage;
         lobby.health[slot]=remaining<=0f?remaining:Mathf.Max(1f,remaining);
     }
@@ -3565,6 +3984,137 @@ public sealed class FetterMainMenu : MonoBehaviour
                 if(lobby.slimeHealth<=0f){BeginSlimeDeath();break;}
             }
         }
+    }
+
+    private void TickCultistBoss(float dt,ref bool changed)
+    {
+        if(!lobby.cultistArenaStarted||lobby.cultistDefeated||lobby.cultistHealth<=0f)return;
+        lobby.cultistAttackCooldown=Mathf.Max(0f,lobby.cultistAttackCooldown-dt);
+        if(lobby.cultistWarningRemaining>0f)
+        {
+            lobby.cultistWarningRemaining=Mathf.Max(0f,lobby.cultistWarningRemaining-dt);changed=true;
+            if(lobby.cultistWarningRemaining<=0f)
+            {
+                lobby.cultistStrikeRemaining=.6f;
+                for(int slot=0;slot<5;slot++)
+                {
+                    if(!lobby.cultistTargetedPlayers[slot]||lobby.dead[slot]||!gamePlayers.TryGetValue(slot,out Transform player)||player==null)continue;
+                    Vector3 marker=new Vector3(lobby.cultistTargetX[slot],-.5f,lobby.cultistTargetZ[slot]);
+                    if(FlatDistance(player.position,marker)<=1.9f)
+                    {
+                        float resistance=GetSlotEffectiveStat(slot,4);
+                        DamagePlayer(slot,500f*100f/Mathf.Max(1f,100f+resistance));
+                    }
+                }
+            }
+        }
+        else if(lobby.cultistStrikeRemaining>0f)
+        {
+            lobby.cultistStrikeRemaining=Mathf.Max(0f,lobby.cultistStrikeRemaining-dt);changed=true;
+            if(lobby.cultistStrikeRemaining<=0f)for(int slot=0;slot<5;slot++)lobby.cultistTargetedPlayers[slot]=false;
+        }
+        if(lobby.cultistWarningRemaining<=0f&&lobby.cultistStrikeRemaining<=0f&&lobby.cultistAttackCooldown<=0f)
+        {
+            int attack=lobby.cultistAttackIndex%3;lobby.cultistAttackIndex=(lobby.cultistAttackIndex+1)%3;
+            if(attack==0)SpawnCultistMinions(false,10);
+            else if(attack==2)SpawnCultistMinions(true,5);
+            else
+            {
+                bool any=false;
+                for(int slot=0;slot<5;slot++)
+                {
+                    lobby.cultistTargetedPlayers[slot]=false;
+                    if(lobby.dead[slot]||lobby.health[slot]<=0f||!gamePlayers.TryGetValue(slot,out Transform player)||player==null||FlatDistance(player.position,cultistTransform.position)>15f)continue;
+                    lobby.cultistTargetedPlayers[slot]=true;
+                    lobby.cultistTargetX[slot]=player.position.x;lobby.cultistTargetZ[slot]=player.position.z;any=true;
+                }
+                if(any)lobby.cultistWarningRemaining=2f;
+            }
+            lobby.cultistAttackCooldown=6f;changed=true;
+        }
+        for(int slot=0;slot<5;slot++)
+        {
+            if(lobby.dogActive[slot]&&lobby.dogHealth[slot]>0f&&companionDogs.TryGetValue(slot,out GameObject dog)&&dog!=null&&
+               FlatDistance(dog.transform.position,cultistTransform.position)<=2.2f&&Time.time>=dogNextAttackTime[slot])
+            {
+                float damage=dogAttackDamage.TryGetValue(slot,out float dogValue)?dogValue:15f+SlotBaseStat(slot,0);
+                lobby.cultistHealth=Mathf.Max(0f,lobby.cultistHealth-damage);dogNextAttackTime[slot]=Time.time+1f/1.5f;changed=true;
+            }
+            if(lobby.lvBananaRemaining[slot]>0f&&lobby.lvInvisibleRemaining[slot]<=0f&&gamePlayers.TryGetValue(slot,out Transform owner)&&owner!=null&&
+               FlatDistance(owner.position,cultistTransform.position)<=8.75f&&Time.time>=lvBananaNextAttackTime[slot])
+            {
+                lobby.cultistHealth=Mathf.Max(0f,lobby.cultistHealth-LVStats[2]);lvBananaNextAttackTime[slot]=Time.time+1f/1.5f;changed=true;
+            }
+            if(lobby.cultistHealth<=0f){BeginCultistDeath();return;}
+        }
+        changed=true;
+    }
+
+    private void SpawnCultistMinions(bool goblinGroup,int requested)
+    {
+        MobUnitState[] units=goblinGroup?lobby.goblinWaveUnits:lobby.spiderWaveUnits;
+        SpiderMotion[] visuals=goblinGroup?goblinWaveVisuals:spiderWaveVisuals;
+        for(int made=0;made<requested;made++)
+        {
+            int index=-1;for(int i=0;i<units.Length;i++)if(!units[i].active){index=i;break;}
+            if(index<0)break;
+            float angle=(made/(float)Mathf.Max(1,requested))*Mathf.PI*2f;
+            float radius=5f+UnityEngine.Random.Range(0f,2f);
+            MobUnitState unit=units[index];unit.active=true;unit.dying=false;unit.commandSpawned=true;
+            unit.x=lobby.cultistX+Mathf.Cos(angle)*radius;unit.z=lobby.cultistZ+Mathf.Sin(angle)*radius;
+            unit.yaw=UnityEngine.Random.Range(0f,360f);unit.health=goblinGroup?150f:50f;
+            unit.deathRemaining=0f;unit.reward=0;unit.rewardRemaining=0f;unit.rewardY=-.5f;
+            if(goblinGroup)goblinWaveAttackTimes[index]=0f;else spiderWaveAttackTimes[index]=0f;
+            if(visuals[index]!=null&&visuals[index].root!=null){Destroy(visuals[index].root.gameObject);visuals[index]=null;}
+        }
+        SyncWaveMobGroup(goblinGroup);
+    }
+
+    private void UpdateCultistAttackVisuals()
+    {
+        for(int slot=0;slot<5;slot++)
+        {
+            bool targeted=lobby.cultistTargetedPlayers!=null&&lobby.cultistTargetedPlayers.Length==5&&lobby.cultistTargetedPlayers[slot];
+            bool warning=targeted&&lobby.cultistWarningRemaining>0f;
+            bool striking=targeted&&lobby.cultistStrikeRemaining>0f;
+            if(warning)
+            {
+                if(cultistTentacles[slot]!=null){Destroy(cultistTentacles[slot]);cultistTentacles[slot]=null;}
+                if(cultistWarningRings[slot]==null)CreateCultistWarningRing(slot);
+                LineRenderer line=cultistWarningRings[slot].GetComponent<LineRenderer>();
+                Vector3 center=new Vector3(lobby.cultistTargetX[slot],-.43f,lobby.cultistTargetZ[slot]);
+                for(int i=0;i<line.positionCount;i++){float angle=i*Mathf.PI*2f/(line.positionCount-1);line.SetPosition(i,center+new Vector3(Mathf.Cos(angle)*1.9f,0f,Mathf.Sin(angle)*1.9f));}
+            }
+            else if(striking)
+            {
+                if(cultistWarningRings[slot]!=null){Destroy(cultistWarningRings[slot]);cultistWarningRings[slot]=null;}
+                if(cultistTentacles[slot]==null)CreateCultistTentacle(slot);
+                float progress=1f-Mathf.Clamp01(lobby.cultistStrikeRemaining/.6f),height=.2f+3.1f*Mathf.Sin(progress*Mathf.PI);
+                cultistTentacles[slot].transform.position=new Vector3(lobby.cultistTargetX[slot],-.5f+height*.5f,lobby.cultistTargetZ[slot]);
+                cultistTentacles[slot].transform.localScale=new Vector3(.9f,height*.5f,.9f);
+            }
+            else
+            {
+                if(cultistWarningRings[slot]!=null){Destroy(cultistWarningRings[slot]);cultistWarningRings[slot]=null;}
+                if(cultistTentacles[slot]!=null){Destroy(cultistTentacles[slot]);cultistTentacles[slot]=null;}
+            }
+        }
+    }
+
+    private void CreateCultistWarningRing(int slot)
+    {
+        GameObject ring=new GameObject("Cultist tentacle warning");ring.transform.SetParent(gameRoot,true);
+        LineRenderer line=ring.AddComponent<LineRenderer>();line.useWorldSpace=true;line.loop=true;line.positionCount=49;
+        line.startWidth=.14f;line.endWidth=.14f;line.sharedMaterial=CombatMaterial(new Color(1f,.02f,.025f,.95f));
+        line.startColor=new Color(1f,.02f,.025f,.95f);line.endColor=new Color(1f,.02f,.025f,.95f);cultistWarningRings[slot]=ring;
+    }
+
+    private void CreateCultistTentacle(int slot)
+    {
+        GameObject tentacle=GameObject.CreatePrimitive(PrimitiveType.Capsule);tentacle.name="Cultist summoned tentacle";
+        Collider collider=tentacle.GetComponent<Collider>();if(collider!=null)Destroy(collider);
+        tentacle.GetComponent<Renderer>().sharedMaterial=CombatMaterial(new Color(.26f,.08f,.32f));
+        tentacle.transform.SetParent(gameRoot,true);cultistTentacles[slot]=tentacle;
     }
 
     private void TickSlimeRespawn(float dt,ref bool changed)
@@ -3952,6 +4502,8 @@ public sealed class FetterMainMenu : MonoBehaviour
             PlacePendingItem(item.slot,destination);
         else if(parts[0]=="COMMAND"&&parts.Length>1)
             ExecuteConsoleCommand(item.slot,parts[1]);
+        else if(parts[0]=="CULTIST"&&gamePlayers.TryGetValue(item.slot,out Transform cultistTalker)&&cultistTalker!=null&&cultistTransform!=null&&FlatDistance(cultistTalker.position,cultistTransform.position)<=5.5f)
+            BeginCultistArena(item.slot);
         else if (parts[0] == "SPEND_GOLD" && parts.Length > 1 && int.TryParse(parts[1],out int spendAmount) && spendAmount > 0 && lobby.sharedGold >= spendAmount)
             lobby.sharedGold -= spendAmount;
         else if (parts[0] == "CONFIRM") lobby.confirmed[item.slot] = true;
